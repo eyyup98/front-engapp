@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { ApiError, catalog, studyTotals } from './api'
-import type { CatalogPage, StudyTotals, WordSelection } from './api'
+import type { CatalogPage, CatalogStatus, StudyTotals, WordSelection } from './api'
+
+const levels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2']
+const statusLabels: Record<CatalogStatus, string> = {
+  new: 'Новые',
+  learning: 'В изучении',
+  learned: 'Выучено',
+}
 
 interface Props {
   online: boolean
@@ -13,12 +20,15 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState('0')
   const [search, setSearch] = useState('')
+  const [level, setLevel] = useState('')
+  const [status, setStatus] = useState<CatalogStatus | ''>('')
   const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyTotals | null>(null)
   const [totalsError, setTotalsError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const catalogKey = JSON.stringify([page, search.trim(), refresh])
+  const query = search.trim()
+  const catalogKey = JSON.stringify([page, query, level, status, refresh])
   const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
   const words = currentCatalog?.words
   const catalogError = currentCatalog?.error
@@ -40,7 +50,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
   useEffect(() => {
     if (!online || method !== 'manual') return
     const controller = new AbortController()
-    void catalog(page, search.trim(), controller.signal).then((result) => {
+    void catalog(page, { search: query, level, status: status || undefined }, controller.signal).then((result) => {
       if (!controller.signal.aborted) setCatalogResult({ key: catalogKey, words: result })
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
@@ -48,7 +58,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
       else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
     })
     return () => controller.abort()
-  }, [online, method, page, search, catalogKey, onSessionExpired])
+  }, [online, method, page, query, level, status, catalogKey, onSessionExpired])
 
   function toggle(id: number) {
     setSelected((previous) => {
@@ -91,16 +101,46 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
 
             {method === 'manual' ? (
               <div className="catalog">
-                <input
-                  type="search"
-                  aria-label="Поиск по каталогу"
-                  placeholder="Поиск по каталогу"
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value)
-                    setPage(1)
-                  }}
-                />
+                <div className="catalog-filters">
+                  <input
+                    type="search"
+                    aria-label="Поиск по каталогу"
+                    placeholder="Поиск по каталогу"
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value)
+                      setPage(1)
+                    }}
+                  />
+                  <label>
+                    <span>Уровень</span>
+                    <select
+                      value={level}
+                      onChange={(event) => {
+                        setLevel(event.target.value)
+                        setPage(1)
+                      }}
+                    >
+                      <option value="">Все уровни</option>
+                      {levels.map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Статус</span>
+                    <select
+                      value={status}
+                      onChange={(event) => {
+                        setStatus(event.target.value as CatalogStatus | '')
+                        setPage(1)
+                      }}
+                    >
+                      <option value="">Все статусы</option>
+                      {Object.entries(statusLabels).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
                 {!currentCatalog ? <p role="status">Загружаем каталог…</p> : catalogError ? (
                   <div className="inline-error" role="alert">
                     {catalogError} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
@@ -108,21 +148,30 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
                 ) : words && words.data.length > 0 ? (
                   <>
                     <ul className="word-list" aria-label="Каталог слов">
-                      {words.data.map((word) => (
-                        <li key={word.id}>
-                          <label className={word.is_added ? 'word-row is-added' : 'word-row'}>
-                            <input
-                              type="checkbox"
-                              checked={word.is_added || selected.has(word.id)}
-                              disabled={word.is_added}
-                              onChange={() => toggle(word.id)}
-                            />
-                            <span className="catalog-word" lang="en">{word.english}</span>
-                            <span className="catalog-translation">{word.russian}</span>
-                            <span className="catalog-level">{word.is_added ? 'Добавлено' : word.level}</span>
-                          </label>
-                        </li>
-                      ))}
+                      {words.data.map((word) => {
+                        const isNew = word.status === 'new'
+                        const Row = isNew ? 'label' : 'div'
+                        return (
+                          <li key={word.id}>
+                            <Row className={isNew ? 'word-row word-row-selectable' : 'word-row'}>
+                              {isNew && (
+                                <input
+                                  type="checkbox"
+                                  checked={selected.has(word.id)}
+                                  onChange={() => toggle(word.id)}
+                                />
+                              )}
+                              <span className="catalog-word" lang="en">{word.english}</span>
+                              <span className="catalog-translation">{word.russian}</span>
+                              {isNew ? (
+                                <span className="catalog-level">{word.level}</span>
+                              ) : (
+                                <span className="catalog-status">{statusLabels[word.status]}</span>
+                              )}
+                            </Row>
+                          </li>
+                        )
+                      })}
                     </ul>
                     {words.last_page > 1 && (
                       <nav className="catalog-pages" aria-label="Страницы каталога">

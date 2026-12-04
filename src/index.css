@@ -23,7 +23,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -36,7 +37,7 @@ button:disabled {
   cursor: default;
 }
 
-:where(button, input, summary, a):focus-visible {
+:where(button, input, select, summary, a):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 4px;
 }

@@ -11,10 +11,18 @@ export interface StudyTotals {
   learned_count: number
 }
 
+export type CatalogStatus = 'new' | 'learning' | 'learned'
+
 export interface CatalogPage {
-  data: (Word & { is_added: boolean })[]
+  data: (Word & { is_added: boolean; status: CatalogStatus })[]
   current_page: number
   last_page: number
+}
+
+interface CatalogFilters {
+  search?: string
+  level?: string
+  status?: CatalogStatus
 }
 
 export type WordSelection = { ids: number[] } | { count: number }
@@ -79,9 +87,11 @@ export async function login(email: string, password: string) {
 
 export const logout = () => post<void>('/logout', '{}')
 
-export function catalog(page: number, search = '', signal?: AbortSignal) {
+export function catalog(page: number, { search, level, status }: CatalogFilters = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (search) query.set('search', search)
+  if (level) query.set('level', level)
+  if (status) query.set('status', status)
   return request<CatalogPage>(`/words?${query}`, { signal })
 }
 
