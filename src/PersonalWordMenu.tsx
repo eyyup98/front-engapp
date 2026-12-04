@@ -35,7 +35,7 @@ export default function PersonalWordMenu({ english, disabled, onEdit, onDelete }
       <button
         ref={trigger}
         type="button"
-        className="text-button catalog-menu-trigger"
+        className="text-button catalog-action catalog-menu-trigger"
         aria-label="Действия со словом"
         title="Действия со словом"
         aria-controls={id}
@@ -52,7 +52,8 @@ export default function PersonalWordMenu({ english, disabled, onEdit, onDelete }
           element.style.translate = above ? '0 -100%' : ''
         }}
       >
-        ⋯
+        <span aria-hidden="true">⋯</span>
+        Действия
       </button>
       <div
         ref={menu}
