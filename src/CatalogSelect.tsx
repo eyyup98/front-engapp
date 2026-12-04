@@ -5,7 +5,7 @@ import useOutsidePointerDown from './useOutsidePointerDown'
 interface Props<Value extends string> {
   label: string
   value: Value
-  options: readonly { value: Value; label: string }[]
+  options: readonly { value: Value; label: string; emphasized?: boolean; dividerBefore?: boolean }[]
   onChange: (value: Value) => void
 }
 
@@ -99,6 +99,7 @@ export default function CatalogSelect<Value extends string>({ label, value, opti
         aria-expanded={open}
         aria-controls={listId}
         aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+        data-emphasized={options[selectedIndex].emphasized || undefined}
         onClick={() => open ? close() : setActiveIndex(selectedIndex)}
         onKeyDown={handleKeyDown}
       >
@@ -120,6 +121,8 @@ export default function CatalogSelect<Value extends string>({ label, value, opti
             role="option"
             aria-selected={value === option.value}
             data-active={index === activeIndex}
+            data-emphasized={option.emphasized || undefined}
+            data-divider-before={option.dividerBefore || undefined}
             onPointerMove={(event) => {
               if (event.pointerType === 'mouse') setActiveIndex(index)
             }}

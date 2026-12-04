@@ -36,7 +36,8 @@ export default function PersonalWordMenu({ english, disabled, onEdit, onDelete }
         ref={trigger}
         type="button"
         className="text-button catalog-menu-trigger"
-        aria-label={`Действия с карточкой «${english}»`}
+        aria-label="Действия со словом"
+        title="Действия со словом"
         aria-controls={id}
         aria-expanded={open}
         popoverTarget={id}

@@ -136,9 +136,18 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
+  const [deletedWordNotice, setDeletedWordNotice] = useState<{ english: string } | null>(null)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
   const lock = useRef(false)
   const plan = useRef<Plan | null>(null)
+
+  useEffect(() => {
+    if (!deletedWordNotice) return
+    const timer = window.setTimeout(() => {
+      setDeletedWordNotice((current) => current === deletedWordNotice ? null : current)
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [deletedWordNotice])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -397,6 +406,12 @@ export default function App() {
         </div>
       </header>
 
+      <div className="app-toast-slot" role="status">
+        {deletedWordNotice && (
+          <p className="personal-word-toast">„<span lang="en">{deletedWordNotice.english}</span>“ удалено</p>
+        )}
+      </div>
+
       <main className="app-main">
         {error && <div className="notice" role="alert">{error}</div>}
         {booting ? <p className="loading" role="status">Загружаем EngApp…</p>
@@ -428,6 +443,7 @@ export default function App() {
               }}
               onPrepare={prepare}
               onSessionExpired={sessionExpired}
+              onPersonalWordDeleted={(english) => setDeletedWordNotice({ english })}
             />
           ) : attempt.phase === 'active' ? (
             <StudyCard
