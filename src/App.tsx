@@ -134,12 +134,21 @@ export default function App() {
   const [needsLogin, setNeedsLogin] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
   const [busy, setBusy] = useState(false)
+  const [learnedFeedback, setLearnedFeedback] = useState<{ packetId: string; revision: number } | null>(null)
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
   const [deletedWordNotice, setDeletedWordNotice] = useState<{ english: string } | null>(null)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
   const lock = useRef(false)
   const plan = useRef<Plan | null>(null)
+
+  useEffect(() => {
+    if (!learnedFeedback) return
+    const timer = window.setTimeout(() => {
+      setLearnedFeedback((current) => current === learnedFeedback ? null : current)
+    }, 1620)
+    return () => window.clearTimeout(timer)
+  }, [learnedFeedback])
 
   useEffect(() => {
     if (!deletedWordNotice) return
@@ -355,10 +364,17 @@ export default function App() {
     })
   }
 
-  function update(updateAttempt: (previous: Attempt) => Attempt) {
+  function update(updateAttempt: (previous: Attempt) => Attempt, showLearnedFeedback = false) {
     if (!attempt || lock.current) return
     const next = updateAttempt(attempt)
-    if (next !== attempt) void run(async () => { await persist(attempt, next) })
+    if (next === attempt) return
+
+    void run(async () => {
+      const saved = await persist(attempt, next)
+      if (showLearnedFeedback && saved.phase === 'active') {
+        setLearnedFeedback({ packetId: saved.packet.id, revision: saved.revision })
+      }
+    })
   }
 
   const preparing = preparation !== null || attempt?.phase === 'preparing'
@@ -449,9 +465,10 @@ export default function App() {
             <StudyCard
               attempt={attempt}
               busy={busy}
+              learnedFeedbackRevision={learnedFeedback?.packetId === attempt.packet.id ? learnedFeedback.revision : null}
               onAnswer={(id) => update((previous) => chooseAnswer(previous, id))}
               onReveal={() => update(reveal)}
-              onStatus={(type) => update((previous) => changeWordStatus(previous, type))}
+              onStatus={(type) => update((previous) => changeWordStatus(previous, type), type === 'learned')}
               onPause={() => update((previous) => ({ ...previous, phase: 'paused' }))}
             />
           ) : attempt.phase === 'paused' ? (

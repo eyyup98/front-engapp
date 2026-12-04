@@ -90,6 +90,7 @@ function Pronunciation({ word }: { word: Word }) {
 interface Props {
   attempt: Attempt
   busy: boolean
+  learnedFeedbackRevision: number | null
   onAnswer: (id: number) => void
   onReveal: () => void
   onStatus: (type: WordAction) => void
@@ -132,10 +133,12 @@ function fitPrompt(heading: HTMLHeadingElement, width: number) {
   }
 }
 
-export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus, onPause }: Props) {
+export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onReveal, onStatus, onPause }: Props) {
   const card = attempt.packet.cards[attempt.index]
   const prompt = useRef<HTMLHeadingElement>(null)
+  const displayedCard = useRef(card)
   const presentation = attempt.history.at(-1)
+  const previousPresentation = attempt.history.at(-2)
   const revealed = Boolean(presentation?.revealed_at)
   const firstAnswer = presentation?.answer?.option_id
   const correct = firstAnswer === card.answer_id
@@ -167,6 +170,19 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
     }
   }, [card.id, card.prompt])
 
+  useLayoutEffect(() => {
+    const previous = displayedCard.current
+    displayedCard.current = card
+    if (previous.id === card.id || previousPresentation?.card_id !== previous.id) return
+
+    const answered = previousPresentation.confirmed_at || previousPresentation.answer?.option_id === previous.answer_id
+    const learned = previousPresentation.action?.type === 'learned'
+    if ((!answered && !learned) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+    const animation = prompt.current?.animate([{ opacity: .18 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+    return () => animation?.cancel()
+  }, [card, previousPresentation])
+
   return (
     <section className="study-screen" aria-label="Текущий подход">
       <div className="study-row">
@@ -186,6 +202,7 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
             className="card-prompt"
             lang={englishPrompt ? 'en' : 'ru'}
             data-phrase={/\S\s+\S/.test(card.prompt)}
+            data-answer-correct={correct || undefined}
           >
             {card.prompt}
           </h1>
@@ -195,6 +212,11 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
               {card.word.ipa && <p className="card-ipa" lang="en">{card.word.ipa}</p>}
               <Pronunciation key={card.id} word={card.word} />
             </>
+          )}
+          {learnedFeedbackRevision !== null && (
+            <div key={learnedFeedbackRevision} className="learned-feedback" aria-hidden="true">
+              <span>✓</span> Слово выучено
+            </div>
           )}
         </article>
         <button type="button" className="side-action hint-action" disabled={busy || revealed || correct} onClick={onReveal}>
@@ -226,6 +248,7 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
       <p className="sr-only" role="status">
         {correct ? 'Верно.' : wrong ? 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
       </p>
+      <p className="sr-only" role="status">{learnedFeedbackRevision !== null ? 'Слово выучено.' : ''}</p>
       <footer className="study-footer">
         <span>Карточка {attempt.history.length} из {cardTotal(attempt)}</span>
         <button type="button" className="pause-button" disabled={busy} onClick={onPause}>
