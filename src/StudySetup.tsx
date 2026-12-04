@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, catalog, relearnWord, studyTotals } from './api'
-import type { CatalogPage, CatalogStatus, StudyTotals, WordSelection } from './api'
+import type { CatalogPage, CatalogStatus, StudyProgress, WordSelection } from './api'
 
 const levels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2']
 const statusLabels: Record<CatalogStatus, string> = {
@@ -24,7 +24,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
   const [status, setStatus] = useState<CatalogStatus | ''>('')
   const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
-  const [totals, setTotals] = useState<StudyTotals | null>(null)
+  const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
   const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
   const [relearnError, setRelearnError] = useState('')
@@ -105,6 +105,29 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
             <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
             <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
           </dl>
+        )}
+        {totals?.level_counts && (
+          <details className="level-progress">
+            <summary>Прогресс по уровням</summary>
+            <table aria-label="Прогресс по уровням">
+              <thead>
+                <tr>
+                  <th scope="col">Уровень</th>
+                  <th scope="col">Выучено</th>
+                  <th scope="col">Всего</th>
+                </tr>
+              </thead>
+              <tbody>
+                {totals.level_counts.map(({ level, learned_count, total_count }) => (
+                  <tr key={level}>
+                    <th scope="row">{level}</th>
+                    <td>{learned_count.toLocaleString('ru-RU')}</td>
+                    <td>{total_count.toLocaleString('ru-RU')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
         )}
       </header>
 

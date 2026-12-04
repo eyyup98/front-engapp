@@ -691,6 +691,10 @@
   margin-bottom: 25px;
 }
 
+.setup-panel .panel-heading {
+  flex-wrap: wrap;
+}
+
 .setup-totals,
 .result-stats {
   display: grid;
@@ -720,6 +724,43 @@
   color: var(--ink);
   font-size: 1.4rem;
   font-weight: 760;
+}
+
+.level-progress {
+  width: 100%;
+  border: 1px solid #dedcf0;
+  border-radius: 12px;
+  background: #fbfaff;
+}
+
+.level-progress summary {
+  padding: 8px 10px;
+  border-radius: inherit;
+  color: var(--violet-ink);
+  font-size: .88rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.level-progress table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.level-progress :is(th, td) {
+  padding: 5px 10px;
+  border-top: 1px solid #e8e6f4;
+  text-align: right;
+}
+
+.level-progress th:first-child {
+  text-align: left;
+}
+
+.level-progress thead {
+  color: var(--muted);
 }
 
 .setup-body {

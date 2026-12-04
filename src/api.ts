@@ -11,6 +11,10 @@ export interface StudyTotals {
   learned_count: number
 }
 
+export interface StudyProgress extends StudyTotals {
+  level_counts?: { level: string; total_count: number; learned_count: number }[]
+}
+
 export type CatalogStatus = 'new' | 'learning' | 'learned'
 
 export interface CatalogPage {
@@ -95,7 +99,7 @@ export function catalog(page: number, { search, level, status }: CatalogFilters 
   return request<CatalogPage>(`/words?${query}`, { signal })
 }
 
-export const studyTotals = (signal?: AbortSignal) => request<StudyTotals>('/study-words', { signal })
+export const studyTotals = (signal?: AbortSignal) => request<StudyProgress>('/study-words', { signal })
 
 export async function chooseRandomWordIds(count: number): Promise<number[]> {
   if (count === 0) return []
