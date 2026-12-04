@@ -12,11 +12,8 @@ import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
 import './App.css'
 
-const modes: { value: Mode; label: string }[] = [
-  { value: 'mixed', label: 'Ru/Eng' },
-  { value: 'ru', label: 'Ru' },
-  { value: 'en', label: 'Eng' },
-]
+const modeLabels: Record<Mode, string> = { mixed: 'Ru/Eng', ru: 'Ru', en: 'Eng' }
+const modes = Object.keys(modeLabels) as Mode[]
 
 interface Plan {
   selection: WordSelection
@@ -364,7 +361,6 @@ export default function App() {
   }
 
   const preparing = preparation !== null || attempt?.phase === 'preparing'
-  const chosenMode = attempt?.packet.mode ?? mode
 
   return (
     <div className="app-shell">
@@ -375,28 +371,36 @@ export default function App() {
         </div>
         <div className="header-controls">
           {!online && <span className="offline-indicator"><span aria-hidden="true" />Офлайн</span>}
-          <div className="segmented mode-control" role="group" aria-label="Режим тренировки">
-            {modes.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={chosenMode === value}
-                disabled={Boolean(attempt) || preparing || !user || needsLogin || busy}
-                onClick={() => setMode(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {user && !needsLogin && (
-            <details className="account">
-              <summary aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
-              <div className="account-panel">
-                <strong>{user.name}</strong>
-                <span>{user.email}</span>
-                <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
-              </div>
-            </details>
+          {!booting && user && !needsLogin && (
+            <>
+              {attempt ? (
+                <span className="mode-badge">
+                  <span className="sr-only">Режим тренировки </span>{modeLabels[attempt.packet.mode]}
+                </span>
+              ) : !preparing && (
+                <div className="segmented mode-control" role="group" aria-label="Режим тренировки">
+                  {modes.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={mode === value}
+                      disabled={busy}
+                      onClick={() => setMode(value)}
+                    >
+                      {modeLabels[value]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <details className="account">
+                <summary aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
+                <div className="account-panel">
+                  <strong>{user.name}</strong>
+                  <span>{user.email}</span>
+                  <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
+                </div>
+              </details>
+            </>
           )}
         </div>
       </header>

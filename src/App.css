@@ -157,6 +157,19 @@
   min-width: 110px;
 }
 
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 17px;
+  border: 1px solid #d5ccf7;
+  border-radius: 999px;
+  background: #ece7fb;
+  color: var(--violet-ink);
+  font-weight: 680;
+  white-space: nowrap;
+}
+
 .segmented button:not(:disabled):hover:not([aria-pressed="true"]) {
   background: #e7e4ff;
 }
@@ -1013,7 +1026,8 @@
   }
 
   .mode-control button,
-  .mode-control button:first-child {
+  .mode-control button:first-child,
+  .mode-badge {
     min-width: 0;
     min-height: 34px;
     padding: 7px 12px;
@@ -1074,7 +1088,8 @@
     justify-content: space-between;
   }
 
-  .mode-control {
+  .mode-control,
+  .mode-badge {
     order: -1;
   }
 
