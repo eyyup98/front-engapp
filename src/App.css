@@ -1579,8 +1579,8 @@
   text-align: center;
 }
 
-.sync-status p {
-  margin: 4px 0 0;
+.sync-status {
+  margin: 0;
 }
 
 .loader {

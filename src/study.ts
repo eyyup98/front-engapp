@@ -62,7 +62,7 @@ export interface Attempt {
   index: number
   history: Presentation[]
   skippedWordIds: number[]
-  completion?: { body: string; summary: StudySummary | null; openNext: boolean }
+  completion?: { body: string; summary?: StudySummary | null }
 }
 
 function showCard(attempt: Attempt, index: number, at: string): Attempt {
@@ -80,16 +80,12 @@ export function start(attempt: Attempt): Attempt {
   return showCard(attempt, 0, new Date().toISOString())
 }
 
-export function finish(attempt: Attempt, reason: Reason, openNext = false): Attempt {
+export function finish(attempt: Attempt, reason: Reason): Attempt {
   if (attempt.phase !== 'active' && attempt.phase !== 'paused') return attempt
   return {
     ...attempt,
     phase: 'finished',
-    completion: {
-      body: JSON.stringify({ reason, presentations: attempt.history }),
-      summary: null,
-      openNext,
-    },
+    completion: { body: JSON.stringify({ reason, presentations: attempt.history }) },
   }
 }
 

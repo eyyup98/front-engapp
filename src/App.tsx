@@ -67,22 +67,15 @@ function LoginForm({ busy, onLogin }: { busy: boolean; onLogin: (email: string, 
   )
 }
 
-interface ResultProps {
+interface PausedStudyProps {
   attempt: Attempt
   busy: boolean
-  online: boolean
-  syncError: string
   onResume: () => void
   onFinish: () => void
-  onNext: () => void
-  onRetry: () => void
 }
 
-function StudyResult({ attempt, busy, online, syncError, onResume, onFinish, onNext, onRetry }: ResultProps) {
-  const paused = attempt.phase === 'paused'
-  const completion = attempt.completion
-  const pending = Boolean(completion && !completion.summary)
-  const summary = completion?.summary ?? summarize(attempt)
+function PausedStudy({ attempt, busy, onResume, onFinish }: PausedStudyProps) {
+  const summary = summarize(attempt)
   const stats = [
     { label: 'Показано', value: summary.shown },
     { label: 'Верно', value: summary.correct },
@@ -94,33 +87,40 @@ function StudyResult({ attempt, busy, online, syncError, onResume, onFinish, onN
 
   return (
     <section className="surface result-panel" aria-labelledby="results-title">
-      <h1 id="results-title">{paused ? 'Подход на паузе' : 'Итоги подхода'}</h1>
+      <h1 id="results-title">Подход на паузе</h1>
       <dl className="result-stats">
         {stats.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
       </dl>
-      {!paused && (
-        <div className="sync-status" role="status">
-          {pending
-            ? syncError || (online ? 'Отправляем результат…' : 'Результат сохранён на устройстве. Отправим при подключении.')
-            : 'Результат сохранён.'}
-          {pending && completion?.openNext && <p>Каталог откроется после синхронизации.</p>}
+      <div className="result-actions">
+        <button className="primary-button" type="button" disabled={busy} onClick={onResume}>Продолжить</button>
+        <button className="secondary-button" type="button" disabled={busy} onClick={onFinish}>Завершить подход</button>
+      </div>
+    </section>
+  )
+}
+
+interface CompletionStatusProps {
+  busy: boolean
+  online: boolean
+  confirmed: boolean
+  syncError: string
+  onRetry: () => void
+}
+
+function CompletionStatus({ busy, online, confirmed, syncError, onRetry }: CompletionStatusProps) {
+  const canSync = online || confirmed
+  const message = canSync
+    ? syncError || (confirmed ? 'Открываем каталог…' : 'Отправляем результат…')
+    : 'Результат сохранён на устройстве. Отправим при подключении'
+
+  return (
+    <section className="surface result-panel" aria-label="Сохранение результата">
+      <p className="sync-status" role="status">{message}</p>
+      {canSync && syncError && (
+        <div className="result-actions">
+          <button className="secondary-button" type="button" disabled={busy} onClick={onRetry}>Повторить отправку</button>
         </div>
       )}
-      <div className="result-actions">
-        {paused && <button className="primary-button" type="button" disabled={busy} onClick={onResume}>Продолжить</button>}
-        <button
-          className={paused ? 'secondary-button' : 'primary-button'}
-          type="button"
-          disabled={busy || (pending && Boolean(completion?.openNext))}
-          onClick={onNext}
-        >
-          Добавить слова
-        </button>
-        {paused && <button className="secondary-button" type="button" disabled={busy} onClick={onFinish}>Завершить подход</button>}
-        {pending && syncError && online && (
-          <button className="secondary-button" type="button" disabled={busy} onClick={onRetry}>Повторить отправку</button>
-        )}
-      </div>
     </section>
   )
 }
@@ -233,23 +233,24 @@ export default function App() {
 
   useEffect(() => {
     const completion = attempt?.completion
-    if (!online || busy || booting || needsLogin || syncError || !user || attempt?.userId !== user.id
-        || !completion || completion.summary) return
+    if (busy || booting || needsLogin || syncError || !user || attempt?.phase !== 'finished'
+        || attempt.userId !== user.id || !completion) return
+    if (!online && !completion.summary) return
 
     const timer = window.setTimeout(() => {
       void run(async () => {
         try {
-          const summary = await sendCompletion(attempt.packet.id, completion.body)
-          if (completion.openNext) await openSetup(attempt)
-          else await persist(attempt, { ...attempt, completion: { ...completion, summary } })
+          // A legacy attempt may already contain the server's acknowledgement.
+          if (!completion.summary) await sendCompletion(attempt.packet.id, completion.body)
+          await openSetup(attempt)
         } catch (failure) {
-          setSyncError(describeError(failure))
           if (failure instanceof AttemptChanged || (failure instanceof ApiError && failure.status === 401)) throw failure
+          setSyncError(describeError(failure))
         }
       })
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [attempt, booting, busy, needsLogin, online, openSetup, persist, run, syncError, user])
+  }, [attempt, booting, busy, needsLogin, online, openSetup, run, syncError, user])
 
   function submitLogin(email: string, password: string) {
     void run(async () => {
@@ -351,19 +352,6 @@ export default function App() {
     if (next !== attempt) void run(async () => { await persist(attempt, next) })
   }
 
-  function addMoreWords() {
-    if (!attempt) return
-    if (attempt.phase === 'paused') {
-      update((previous) => finish(previous, 'early', true))
-    } else if (attempt.completion?.summary) {
-      void run(() => openSetup(attempt))
-    } else if (attempt.completion) {
-      const completion = { ...attempt.completion, openNext: true }
-      setSyncError('')
-      update((previous) => ({ ...previous, completion }))
-    }
-  }
-
   const preparing = preparation !== null || attempt?.phase === 'preparing'
 
   return (
@@ -450,15 +438,19 @@ export default function App() {
               onStatus={(type) => update((previous) => changeWordStatus(previous, type))}
               onPause={() => update((previous) => ({ ...previous, phase: 'paused' }))}
             />
-          ) : (
-            <StudyResult
+          ) : attempt.phase === 'paused' ? (
+            <PausedStudy
               attempt={attempt}
               busy={busy}
-              online={online}
-              syncError={syncError}
               onResume={() => update((previous) => ({ ...previous, phase: 'active' }))}
               onFinish={() => update((previous) => finish(previous, 'early'))}
-              onNext={addMoreWords}
+            />
+          ) : (
+            <CompletionStatus
+              busy={busy}
+              online={online}
+              confirmed={Boolean(attempt.completion?.summary)}
+              syncError={syncError}
               onRetry={() => setSyncError('')}
             />
           )}
