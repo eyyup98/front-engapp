@@ -1,0 +1,166 @@
+import type { User } from './api'
+import type { Attempt, Card } from './study'
+
+const databaseName = 'engapp-study'
+type Store = 'identity' | 'attempts' | 'audio'
+let database: Promise<IDBDatabase> | undefined
+let registration: Promise<ServiceWorkerRegistration> | undefined
+
+function open() {
+  if (!database) {
+    database = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(databaseName, 1)
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('identity')
+        request.result.createObjectStore('attempts')
+        request.result.createObjectStore('audio')
+      }
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    }).catch((error: unknown) => {
+      database = undefined
+      throw error
+    })
+  }
+  return database
+}
+
+async function read<T>(store: Store, key: IDBValidKey): Promise<T | undefined> {
+  const db = await open()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(store).objectStore(store).get(key)
+    request.onsuccess = () => resolve(request.result as T | undefined)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+async function write(store: Store, key: IDBValidKey, value: unknown): Promise<void> {
+  const db = await open()
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(store, 'readwrite')
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(transaction.error)
+    transaction.objectStore(store).put(value, key)
+  })
+}
+
+export const readIdentity = () => read<User | null>('identity', 'last-user')
+export const writeIdentity = (user: User | null) => write('identity', 'last-user', user)
+export const readAttempt = (userId: number) => read<Attempt>('attempts', userId)
+export const readRecording = (url: string) => read<Blob>('audio', url)
+
+export class AttemptChanged extends Error {
+  current: Attempt | null
+
+  constructor(current: Attempt | null) {
+    super('Подход обновился в другой вкладке. Продолжите с сохранённой позиции.')
+    this.current = current
+  }
+}
+
+async function replaceAttempt(userId: number, previous: Attempt | null, next: Attempt | null) {
+  const db = await open()
+  return new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('attempts', 'readwrite')
+    const store = transaction.objectStore('attempts')
+    let conflict: AttemptChanged | undefined
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(conflict ?? transaction.error)
+    const request = store.get(userId)
+
+    request.onsuccess = () => {
+      const current = request.result as Attempt | undefined
+      if (current?.packet.id !== previous?.packet.id || current?.revision !== previous?.revision) {
+        conflict = new AttemptChanged(current ?? null)
+        transaction.abort()
+      } else if (next) {
+        store.put(next, userId)
+      } else {
+        store.delete(userId)
+      }
+    }
+  })
+}
+
+export async function saveAttempt(previous: Attempt | null, next: Attempt): Promise<Attempt> {
+  const updated = { ...next, revision: (previous?.revision ?? 0) + 1 }
+  await replaceAttempt(updated.userId, previous, updated)
+  return updated
+}
+
+export const removeAttempt = (attempt: Attempt) => replaceAttempt(attempt.userId, attempt, null)
+
+export async function registerStudyWorker() {
+  if (!('serviceWorker' in navigator) || !('caches' in window)) {
+    throw new Error('В этом браузере недоступна офлайн-подготовка.')
+  }
+
+  registration ??= navigator.serviceWorker.register('/study-worker.js', { updateViaCache: 'none' }).catch((error: unknown) => {
+    registration = undefined
+    throw error
+  })
+  await registration
+}
+
+export async function cacheApplication(): Promise<void> {
+  await registerStudyWorker()
+
+  const assets = performance.getEntriesByType('resource').map((entry) => new URL(entry.name))
+    .filter((url) => url.origin === location.origin && /^\/(?:assets\/|src\/|node_modules\/|@)/.test(url.pathname))
+    .map((url) => url.href)
+  const paths = [...new Set([new URL('/', location.origin).href, ...assets])]
+
+  await new Promise<void>((resolve, reject) => {
+    const channel = new MessageChannel()
+    const timeout = window.setTimeout(() => {
+      channel.port1.close()
+      reject(new Error('Не удалось подготовить файлы приложения. Повторите попытку.'))
+    }, 20_000)
+
+    channel.port1.onmessage = ({ data }: MessageEvent<{ ok: boolean }>) => {
+      window.clearTimeout(timeout)
+      channel.port1.close()
+      if (data.ok) resolve()
+      else reject(new Error('Файлы приложения загрузились не полностью. Повторите попытку.'))
+    }
+
+    void navigator.serviceWorker.ready.then((ready) => {
+      ready.active?.postMessage({ type: 'CACHE_SHELL', paths }, [channel.port2])
+    })
+  })
+}
+
+async function storeRecording(url: string): Promise<'saved' | 'unavailable' | 'failed'> {
+  try {
+    if (await readRecording(url)) return 'saved'
+    const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12_000) })
+    if (response.status === 404 || response.status === 410) return 'unavailable'
+    if (!response.ok) return 'failed'
+
+    const recording = await response.blob()
+    if (!recording.size || (recording.type && !/^(?:audio\/|application\/(?:ogg|octet-stream))/.test(recording.type))) {
+      return 'unavailable'
+    }
+    await write('audio', url, recording)
+    return 'saved'
+  } catch {
+    return 'failed'
+  }
+}
+
+export async function cacheRecordings(cards: Card[], onProgress: (done: number, total: number) => void) {
+  const urls = [...new Set(cards.flatMap(({ word }) => Object.values(word.audio ?? {}).map(({ url }) => url)))].filter(
+    (url) => url.startsWith('https://'),
+  )
+  const counts = { saved: 0, unavailable: 0, failed: 0 }
+  let done = 0
+  onProgress(done, urls.length)
+
+  for (let index = 0; index < urls.length; index += 4) {
+    await Promise.all(urls.slice(index, index + 4).map(async (url) => {
+      counts[await storeRecording(url)]++
+      onProgress(++done, urls.length)
+    }))
+  }
+  return counts
+}

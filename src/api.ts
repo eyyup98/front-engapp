@@ -1,0 +1,119 @@
+import type { Mode, StudyPacket, StudySummary, Word } from './study'
+
+export interface User {
+  id: number
+  name: string
+  email: string
+}
+
+export interface StudyTotals {
+  active_count: number
+  learned_count: number
+}
+
+export interface CatalogPage {
+  data: (Word & { is_added: boolean })[]
+  current_page: number
+  last_page: number
+}
+
+export type WordSelection = { ids: number[] } | { count: number }
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function xsrfToken(): string | undefined {
+  const cookie = document.cookie.split('; ').find((value) => value.startsWith('XSRF-TOKEN='))
+  return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : undefined
+}
+
+async function request<T>(path: string, options: { body?: string; signal?: AbortSignal } = {}): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json' })
+  if (options.body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+    const token = xsrfToken()
+    if (token) headers.set('X-XSRF-TOKEN', token)
+  }
+
+  const timeout = AbortSignal.timeout(15_000)
+  const response = await fetch(`/api${path}`, {
+    method: options.body === undefined ? 'GET' : 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers,
+    body: options.body,
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+  })
+  if (response.status === 204) return undefined as T
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null) as { message?: string } | null
+    throw new ApiError(response.status, problem?.message ?? `Сервер ответил HTTP ${response.status}`)
+  }
+
+  return response.json() as Promise<T>
+}
+
+async function post<T>(path: string, body: string): Promise<T> {
+  try {
+    return await request<T>(path, { body })
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 419) throw error
+  }
+
+  await request('/csrf-cookie')
+  return request<T>(path, { body })
+}
+
+export const currentUser = (signal?: AbortSignal) => request<{ user: User }>('/me', { signal })
+
+export async function login(email: string, password: string) {
+  await request('/csrf-cookie')
+  return post<{ user: User }>('/login', JSON.stringify({ email, password }))
+}
+
+export const logout = () => post<void>('/logout', '{}')
+
+export function catalog(page: number, search = '', signal?: AbortSignal) {
+  const query = new URLSearchParams({ page: String(page) })
+  if (search) query.set('search', search)
+  return request<CatalogPage>(`/words?${query}`, { signal })
+}
+
+export const studyTotals = (signal?: AbortSignal) => request<StudyTotals>('/study-words', { signal })
+
+export async function chooseRandomWordIds(count: number): Promise<number[]> {
+  if (count === 0) return []
+
+  const ids: number[] = []
+  const windowSize = count * 3
+  for (let page = 1; ids.length < windowSize; page++) {
+    const words = await catalog(page)
+    for (const word of words.data) {
+      if (!word.is_added) ids.push(word.id)
+      if (ids.length >= windowSize) break
+    }
+    if (page >= words.last_page) break
+  }
+
+  for (let index = ids.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1))
+    const value = ids[index]
+    ids[index] = ids[other]
+    ids[other] = value
+  }
+  return ids.slice(0, count)
+}
+
+export const addWords = (ids: number[]) => post<StudyTotals>('/study-words', JSON.stringify({ word_ids: ids }))
+
+export const preparePacket = (mode: Mode) => post<StudyPacket>('/study-sessions', JSON.stringify({ mode }))
+
+export function sendCompletion(id: string, body: string) {
+  return post<StudySummary>(`/study-sessions/${encodeURIComponent(id)}/completion`, body)
+}

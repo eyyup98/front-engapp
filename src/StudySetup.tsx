@@ -1,0 +1,159 @@
+import { useEffect, useState } from 'react'
+import { ApiError, catalog, studyTotals } from './api'
+import type { CatalogPage, StudyTotals, WordSelection } from './api'
+
+interface Props {
+  online: boolean
+  onPrepare: (selection: WordSelection) => void
+  onSessionExpired: () => void
+}
+
+export default function StudySetup({ online, onPrepare, onSessionExpired }: Props) {
+  const [method, setMethod] = useState<'manual' | 'random'>('manual')
+  const [selected, setSelected] = useState(new Set<number>())
+  const [count, setCount] = useState('0')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
+  const [totals, setTotals] = useState<StudyTotals | null>(null)
+  const [totalsError, setTotalsError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const catalogKey = JSON.stringify([page, search.trim(), refresh])
+  const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
+  const words = currentCatalog?.words
+  const catalogError = currentCatalog?.error
+
+  useEffect(() => {
+    if (!online) return
+    const controller = new AbortController()
+    void studyTotals(controller.signal).then((value) => {
+      setTotals(value)
+      setTotalsError('')
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      if (error instanceof ApiError && error.status === 401) onSessionExpired()
+      else setTotalsError('Не удалось загрузить количество слов в изучении.')
+    })
+    return () => controller.abort()
+  }, [online, refresh, onSessionExpired])
+
+  useEffect(() => {
+    if (!online || method !== 'manual') return
+    const controller = new AbortController()
+    void catalog(page, search.trim(), controller.signal).then((result) => {
+      if (!controller.signal.aborted) setCatalogResult({ key: catalogKey, words: result })
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      if (error instanceof ApiError && error.status === 401) onSessionExpired()
+      else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
+    })
+    return () => controller.abort()
+  }, [online, method, page, search, catalogKey, onSessionExpired])
+
+  function toggle(id: number) {
+    setSelected((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const amount = method === 'manual' ? selected.size : Number(count)
+  const canPrepare = online && totals !== null && Number.isSafeInteger(amount) && amount >= 0
+    && (amount > 0 || totals.active_count > 0)
+
+  return (
+    <section className="surface setup-panel" aria-labelledby="setup-title">
+      <header className="panel-heading">
+        <h1 id="setup-title">Новый подход</h1>
+        {totals && (
+          <dl className="setup-totals">
+            <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
+            <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
+          </dl>
+        )}
+      </header>
+
+      {online ? (
+        <>
+          {totalsError && (
+            <div className="inline-error" role="alert">
+              {totalsError} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
+            </div>
+          )}
+          <div className="setup-body">
+            <h2>Добавить слова</h2>
+            <div className="segmented selection-method" role="group" aria-label="Способ добавления">
+              <button type="button" aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>Из каталога</button>
+              <button type="button" aria-pressed={method === 'random'} onClick={() => setMethod('random')}>Случайно</button>
+            </div>
+
+            {method === 'manual' ? (
+              <div className="catalog">
+                <input
+                  type="search"
+                  aria-label="Поиск по каталогу"
+                  placeholder="Поиск по каталогу"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value)
+                    setPage(1)
+                  }}
+                />
+                {!currentCatalog ? <p role="status">Загружаем каталог…</p> : catalogError ? (
+                  <div className="inline-error" role="alert">
+                    {catalogError} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
+                  </div>
+                ) : words && words.data.length > 0 ? (
+                  <>
+                    <ul className="word-list" aria-label="Каталог слов">
+                      {words.data.map((word) => (
+                        <li key={word.id}>
+                          <label className={word.is_added ? 'word-row is-added' : 'word-row'}>
+                            <input
+                              type="checkbox"
+                              checked={word.is_added || selected.has(word.id)}
+                              disabled={word.is_added}
+                              onChange={() => toggle(word.id)}
+                            />
+                            <span className="catalog-word" lang="en">{word.english}</span>
+                            <span className="catalog-translation">{word.russian}</span>
+                            <span className="catalog-level">{word.is_added ? 'Добавлено' : word.level}</span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    {words.last_page > 1 && (
+                      <nav className="catalog-pages" aria-label="Страницы каталога">
+                        <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button>
+                        <span>{words.current_page} из {words.last_page}</span>
+                        <button type="button" className="secondary-button" disabled={page >= words.last_page} onClick={() => setPage(page + 1)}>Дальше</button>
+                      </nav>
+                    )}
+                  </>
+                ) : <p>Слова не найдены.</p>}
+              </div>
+            ) : (
+              <label className="count-field">
+                <span>Сколько новых слов добавить</span>
+                <input type="number" min="0" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
+              </label>
+            )}
+          </div>
+          <footer className="setup-footer">
+            {method === 'manual' && <span>Выбрано {selected.size}</span>}
+            <button
+              type="button"
+              className="primary-button"
+              disabled={!canPrepare}
+              onClick={() => onPrepare(method === 'manual' ? { ids: [...selected] } : { count: amount })}
+            >
+              Начать подход
+            </button>
+          </footer>
+        </>
+      ) : <p>Подключитесь к сети, чтобы открыть каталог и подготовить подход.</p>}
+    </section>
+  )
+}

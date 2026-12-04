@@ -1,122 +1,450 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import { ApiError, addWords, chooseRandomWordIds, currentUser, login, logout, preparePacket, sendCompletion } from './api'
+import type { User, WordSelection } from './api'
+import {
+  AttemptChanged, cacheApplication, cacheRecordings, readAttempt, readIdentity, registerStudyWorker,
+  removeAttempt, saveAttempt, writeIdentity,
+} from './offline'
+import { changeWordStatus, chooseAnswer, finish, reveal, start, stepAfterCorrect, summarize } from './study'
+import type { Attempt, Mode } from './study'
+import StudyCard from './StudyCard'
+import StudySetup from './StudySetup'
 import './App.css'
 
-function App() {
-  const [count, setCount] = useState(0)
+const modes: { value: Mode; label: string }[] = [
+  { value: 'mixed', label: 'Ru/Eng' },
+  { value: 'ru', label: 'Ru' },
+  { value: 'en', label: 'Eng' },
+]
+
+interface Plan {
+  selection: WordSelection
+  mode: Mode
+  ids?: number[]
+  added?: boolean
+}
+
+interface Preparation {
+  message: string
+  hasPartialAudio?: boolean
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 401) return 'Войдите снова, чтобы продолжить.'
+  if (error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError')) {
+    return 'Сервер недоступен. Проверьте подключение и повторите попытку.'
+  }
+  if (error instanceof DOMException) return 'Не удалось сохранить данные на устройстве.'
+  return error instanceof Error ? error.message : 'Операцию не удалось завершить.'
+}
+
+function LoginForm({ busy, onLogin }: { busy: boolean; onLogin: (email: string, password: string) => void }) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = new FormData(form)
+    const email = String(values.get('email')).trim()
+    const password = String(values.get('password'))
+    onLogin(email, password)
+    const passwordInput = form.elements.namedItem('password')
+    if (passwordInput instanceof HTMLInputElement) passwordInput.value = ''
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    <form className="surface login-panel" onSubmit={submit}>
+      <h1>Вход в EngApp</h1>
+      <label>
+        Электронная почта
+        <input type="email" name="email" autoComplete="username" required />
+      </label>
+      <label>
+        Пароль
+        <input type="password" name="password" autoComplete="current-password" required />
+      </label>
+      <button type="submit" className="primary-button" disabled={busy}>
+        {busy ? 'Входим…' : 'Войти'}
+      </button>
+    </form>
   )
 }
 
-export default App
+interface ResultProps {
+  attempt: Attempt
+  busy: boolean
+  online: boolean
+  syncError: string
+  onResume: () => void
+  onFinish: () => void
+  onNext: () => void
+  onRetry: () => void
+}
+
+function StudyResult({ attempt, busy, online, syncError, onResume, onFinish, onNext, onRetry }: ResultProps) {
+  const paused = attempt.phase === 'paused'
+  const completion = attempt.completion
+  const pending = Boolean(completion && !completion.summary)
+  const summary = completion?.summary ?? summarize(attempt)
+  const stats = [
+    { label: 'Показано', value: summary.shown },
+    { label: 'Верно', value: summary.correct },
+    { label: 'Ошибки', value: summary.incorrect },
+    { label: 'С подсказкой', value: summary.hinted },
+    { label: 'Выучено', value: summary.learned },
+    { label: 'Учим заново', value: summary.relearning },
+  ]
+
+  return (
+    <section className="surface result-panel" aria-labelledby="results-title">
+      <h1 id="results-title">{paused ? 'Подход на паузе' : 'Итоги подхода'}</h1>
+      <dl className="result-stats">
+        {stats.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
+      </dl>
+      {!paused && (
+        <div className="sync-status" role="status">
+          {pending
+            ? syncError || (online ? 'Отправляем результат…' : 'Результат сохранён на устройстве. Отправим при подключении.')
+            : 'Результат сохранён.'}
+          {pending && completion?.openNext && <p>Каталог откроется после синхронизации.</p>}
+        </div>
+      )}
+      <div className="result-actions">
+        {paused && <button className="primary-button" type="button" disabled={busy} onClick={onResume}>Продолжить</button>}
+        <button
+          className={paused ? 'secondary-button' : 'primary-button'}
+          type="button"
+          disabled={busy || (pending && Boolean(completion?.openNext))}
+          onClick={onNext}
+        >
+          Добавить слова
+        </button>
+        {paused && <button className="secondary-button" type="button" disabled={busy} onClick={onFinish}>Завершить подход</button>}
+        {pending && syncError && online && (
+          <button className="secondary-button" type="button" disabled={busy} onClick={onRetry}>Повторить отправку</button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [attempt, setAttempt] = useState<Attempt | null>(null)
+  const [mode, setMode] = useState<Mode>('mixed')
+  const [booting, setBooting] = useState(true)
+  const [needsLogin, setNeedsLogin] = useState(false)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [syncError, setSyncError] = useState('')
+  const [preparation, setPreparation] = useState<Preparation | null>(null)
+  const lock = useRef(false)
+  const plan = useRef<Plan | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    async function initialize() {
+      const cachedUser = await readIdentity()
+      let identity = cachedUser ?? null
+      let expired = false
+
+      if (navigator.onLine) {
+        try {
+          identity = (await currentUser(controller.signal)).user
+          await writeIdentity(identity)
+        } catch (failure) {
+          if (controller.signal.aborted) return
+          if (failure instanceof ApiError && failure.status === 401) expired = true
+          else if (!cachedUser) setError(describeError(failure))
+        }
+      }
+
+      const saved = identity ? await readAttempt(identity.id) : null
+      if (controller.signal.aborted) return
+      setUser(identity)
+      setAttempt(saved ?? null)
+      if (saved) setMode(saved.packet.mode)
+      setNeedsLogin(expired)
+    }
+
+    void registerStudyWorker().catch(() => undefined)
+    void initialize().catch((failure: unknown) => {
+      if (!controller.signal.aborted) setError(describeError(failure))
+    }).finally(() => {
+      if (!controller.signal.aborted) setBooting(false)
+    })
+
+    const disconnected = () => setOnline(false)
+    const connected = () => {
+      setOnline(navigator.onLine)
+      if (navigator.onLine) setSyncError('')
+    }
+    window.addEventListener('online', connected)
+    window.addEventListener('offline', disconnected)
+    window.addEventListener('focus', connected)
+    return () => {
+      controller.abort()
+      window.removeEventListener('online', connected)
+      window.removeEventListener('offline', disconnected)
+      window.removeEventListener('focus', connected)
+    }
+  }, [])
+
+  const sessionExpired = useCallback(() => setNeedsLogin(true), [])
+
+  const run = useCallback(async (task: () => Promise<void>) => {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await task()
+    } catch (failure) {
+      if (failure instanceof AttemptChanged) setAttempt(failure.current)
+      if (failure instanceof ApiError && failure.status === 401) setNeedsLogin(true)
+      setError(describeError(failure))
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }, [])
+
+  const persist = useCallback(async (previous: Attempt | null, next: Attempt) => {
+    const saved = await saveAttempt(previous, next)
+    setAttempt(saved)
+    return saved
+  }, [])
+
+  const openSetup = useCallback(async (previous: Attempt) => {
+    await removeAttempt(previous)
+    setMode(previous.packet.mode)
+    setAttempt(null)
+  }, [])
+
+  useEffect(() => {
+    if (busy || needsLogin || attempt?.phase !== 'active') return
+    const current = attempt.packet.cards[attempt.index]
+    if (attempt.history.at(-1)?.answer?.option_id !== current.answer_id) return
+    const timer = window.setTimeout(() => {
+      void run(async () => { await persist(attempt, stepAfterCorrect(attempt)) })
+    }, 420)
+    return () => window.clearTimeout(timer)
+  }, [attempt, busy, needsLogin, persist, run])
+
+  useEffect(() => {
+    const completion = attempt?.completion
+    if (!online || busy || booting || needsLogin || syncError || !user || attempt?.userId !== user.id
+        || !completion || completion.summary) return
+
+    const timer = window.setTimeout(() => {
+      void run(async () => {
+        try {
+          const summary = await sendCompletion(attempt.packet.id, completion.body)
+          if (completion.openNext) await openSetup(attempt)
+          else await persist(attempt, { ...attempt, completion: { ...completion, summary } })
+        } catch (failure) {
+          setSyncError(describeError(failure))
+          if (failure instanceof AttemptChanged || (failure instanceof ApiError && failure.status === 401)) throw failure
+        }
+      })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [attempt, booting, busy, needsLogin, online, openSetup, persist, run, syncError, user])
+
+  function submitLogin(email: string, password: string) {
+    void run(async () => {
+      try {
+        const identity = (await login(email, password)).user
+        const saved = await readAttempt(identity.id)
+        await writeIdentity(identity)
+        if (user?.id !== identity.id) {
+          plan.current = null
+          setPreparation(null)
+        }
+        setUser(identity)
+        setAttempt(saved ?? null)
+        if (saved) setMode(saved.packet.mode)
+        setNeedsLogin(false)
+        setSyncError('')
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 422) throw new Error('Проверьте почту и пароль.')
+        throw failure
+      }
+    })
+  }
+
+  function signOut() {
+    void run(async () => {
+      await logout()
+      await writeIdentity(null)
+      setUser(null)
+      setAttempt(null)
+      setPreparation(null)
+      plan.current = null
+    })
+  }
+
+  function prepare(selection?: WordSelection, useSavedAudio = false) {
+    if (!user || lock.current) return
+    if (selection) plan.current = { selection, mode }
+    setPreparation({ message: 'Запрашиваем карточки…' })
+
+    void run(async () => {
+      let draft = attempt?.phase === 'preparing' ? attempt : null
+      if (!draft) {
+        const currentPlan = plan.current
+        if (!currentPlan) throw new Error('Выберите слова для нового подхода.')
+        const { selection: words } = currentPlan
+        currentPlan.ids ??= 'ids' in words ? words.ids : await chooseRandomWordIds(words.count)
+        if (currentPlan.ids.length && !currentPlan.added) {
+          await addWords(currentPlan.ids)
+          currentPlan.added = true
+        }
+        const packet = await preparePacket(currentPlan.mode)
+        if (packet.cards.length === 0) throw new Error('Сервер вернул пустой набор карточек.')
+        draft = await persist(null, {
+          userId: user.id,
+          revision: 0,
+          packet,
+          phase: 'preparing',
+          index: 0,
+          history: [],
+          skippedWordIds: [],
+        })
+      }
+
+      if (!useSavedAudio) {
+        setPreparation({ message: 'Сохраняем файлы приложения…' })
+        await cacheApplication()
+        const audio = await cacheRecordings(draft.packet.cards, (done, total) => {
+          if (total) setPreparation({ message: 'Загружаем озвучку ' + done + ' из ' + total + '…' })
+        })
+        if (audio.failed > 0) {
+          const total = audio.saved + audio.failed + audio.unavailable
+          setPreparation({
+            message: 'Загружено ' + audio.saved + ' из ' + total + ' записей. Повторите загрузку или начните с доступной озвучкой.',
+            hasPartialAudio: true,
+          })
+          return
+        }
+      }
+
+      await persist(draft, start(draft))
+      plan.current = null
+      setPreparation(null)
+    })
+  }
+
+  function backToWords() {
+    void run(async () => {
+      if (attempt?.phase === 'preparing') await openSetup(attempt)
+      plan.current = null
+      setPreparation(null)
+    })
+  }
+
+  function update(updateAttempt: (previous: Attempt) => Attempt) {
+    if (!attempt || lock.current) return
+    const next = updateAttempt(attempt)
+    if (next !== attempt) void run(async () => { await persist(attempt, next) })
+  }
+
+  function addMoreWords() {
+    if (!attempt) return
+    if (attempt.phase === 'paused') {
+      update((previous) => finish(previous, 'early', true))
+    } else if (attempt.completion?.summary) {
+      void run(() => openSetup(attempt))
+    } else if (attempt.completion) {
+      const completion = { ...attempt.completion, openNext: true }
+      setSyncError('')
+      update((previous) => ({ ...previous, completion }))
+    }
+  }
+
+  const preparing = preparation !== null || attempt?.phase === 'preparing'
+  const chosenMode = attempt?.packet.mode ?? mode
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true"><span>A–Z</span></span>
+          <div className="brand-label"><strong>EngApp</strong><span>Учим слова</span></div>
+        </div>
+        <div className="header-controls">
+          {!online && <span className="offline-indicator"><span aria-hidden="true" />Офлайн</span>}
+          <div className="segmented mode-control" role="group" aria-label="Режим тренировки">
+            {modes.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={chosenMode === value}
+                disabled={Boolean(attempt) || preparing || !user || needsLogin || busy}
+                onClick={() => setMode(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {user && !needsLogin && (
+            <details className="account">
+              <summary aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
+              <div className="account-panel">
+                <strong>{user.name}</strong>
+                <span>{user.email}</span>
+                <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
+              </div>
+            </details>
+          )}
+        </div>
+      </header>
+
+      <main className="app-main">
+        {error && <div className="notice" role="alert">{error}</div>}
+        {booting ? <p className="loading" role="status">Загружаем EngApp…</p>
+          : !user || needsLogin ? <LoginForm busy={busy} onLogin={submitLogin} />
+          : preparing ? (
+            <section className="surface preparation-panel" aria-labelledby="prepare-title" aria-busy={busy}>
+              {busy && <span className="loader" aria-hidden="true" />}
+              <h1 id="prepare-title">Готовим слова для изучения…</h1>
+              <p role="status">{preparation?.message ?? 'Подготовку можно продолжить.'}</p>
+              {!busy && (
+                <div className="result-actions">
+                  <button type="button" className="primary-button" disabled={!online} onClick={() => prepare()}>Повторить подготовку</button>
+                  {preparation?.hasPartialAudio && (
+                    <button type="button" className="secondary-button" onClick={() => prepare(undefined, true)}>
+                      Начать с доступной озвучкой
+                    </button>
+                  )}
+                  <button type="button" className="text-button" onClick={backToWords}>Назад к словам</button>
+                </div>
+              )}
+            </section>
+          ) : !attempt ? <StudySetup online={online} onPrepare={prepare} onSessionExpired={sessionExpired} />
+          : attempt.phase === 'active' ? (
+            <StudyCard
+              attempt={attempt}
+              busy={busy}
+              onAnswer={(id) => update((previous) => chooseAnswer(previous, id))}
+              onReveal={() => update(reveal)}
+              onStatus={(type) => update((previous) => changeWordStatus(previous, type))}
+              onPause={() => update((previous) => ({ ...previous, phase: 'paused' }))}
+            />
+          ) : (
+            <StudyResult
+              attempt={attempt}
+              busy={busy}
+              online={online}
+              syncError={syncError}
+              onResume={() => update((previous) => ({ ...previous, phase: 'active' }))}
+              onFinish={() => update((previous) => finish(previous, 'early'))}
+              onNext={addMoreWords}
+              onRetry={() => setSyncError('')}
+            />
+          )}
+      </main>
+    </div>
+  )
+}
