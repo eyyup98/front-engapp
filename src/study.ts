@@ -15,8 +15,8 @@ export interface Word {
   id: number
   english: string
   russian: string
-  ipa: string
-  level: string
+  ipa: string | null
+  level: string | null
   audio: Partial<Record<Accent, Recording>> | null
 }
 

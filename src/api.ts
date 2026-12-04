@@ -17,8 +17,14 @@ export interface StudyProgress extends StudyTotals {
 
 export type CatalogStatus = 'new' | 'learning' | 'learned'
 
+export interface CatalogWord extends Word {
+  is_added: boolean
+  is_personal: boolean
+  status: CatalogStatus
+}
+
 export interface CatalogPage {
-  data: (Word & { is_added: boolean; status: CatalogStatus })[]
+  data: CatalogWord[]
   current_page: number
   last_page: number
 }
@@ -27,9 +33,19 @@ interface CatalogFilters {
   search?: string
   level?: string
   status?: CatalogStatus
+  source?: 'mine'
 }
 
+interface PersonalWordInput {
+  english: string
+  russian: string
+  ipa: string | null
+}
+
+export type PersonalWordResult = StudyTotals & { word: CatalogWord }
+export type DeletedPersonalWord = StudyTotals & { word_id: number }
 export type WordSelection = ({ ids: number[] } | { count: number }) & { wordLimit?: number }
+type WriteMethod = 'POST' | 'PATCH' | 'DELETE'
 
 export class ApiError extends Error {
   status: number
@@ -45,17 +61,17 @@ function xsrfToken(): string | undefined {
   return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : undefined
 }
 
-async function request<T>(path: string, options: { body?: string; signal?: AbortSignal } = {}): Promise<T> {
+async function request<T>(path: string, options: { method?: WriteMethod; body?: string; signal?: AbortSignal } = {}): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
-  if (options.body !== undefined) {
-    headers.set('Content-Type', 'application/json')
+  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  if (options.method) {
     const token = xsrfToken()
     if (token) headers.set('X-XSRF-TOKEN', token)
   }
 
   const timeout = AbortSignal.timeout(15_000)
   const response = await fetch(`/api${path}`, {
-    method: options.body === undefined ? 'GET' : 'POST',
+    method: options.method ?? 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
     headers,
@@ -71,16 +87,19 @@ async function request<T>(path: string, options: { body?: string; signal?: Abort
   return response.json() as Promise<T>
 }
 
-async function post<T>(path: string, body: string): Promise<T> {
+async function write<T>(method: WriteMethod, path: string, body?: string): Promise<T> {
+  const options = { method, body }
   try {
-    return await request<T>(path, { body })
+    return await request<T>(path, options)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 419) throw error
   }
 
   await request('/csrf-cookie')
-  return request<T>(path, { body })
+  return request<T>(path, options)
 }
+
+const post = <T>(path: string, body: string) => write<T>('POST', path, body)
 
 export const currentUser = (signal?: AbortSignal) => request<{ user: User }>('/me', { signal })
 
@@ -91,11 +110,12 @@ export async function login(email: string, password: string) {
 
 export const logout = () => post<void>('/logout', '{}')
 
-export function catalog(page: number, { search, level, status }: CatalogFilters = {}, signal?: AbortSignal) {
+export function catalog(page: number, { search, level, status, source }: CatalogFilters = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (search) query.set('search', search)
   if (level) query.set('level', level)
   if (status) query.set('status', status)
+  if (source) query.set('source', source)
   return request<CatalogPage>(`/words?${query}`, { signal })
 }
 
@@ -109,7 +129,7 @@ export async function chooseRandomWordIds(count: number): Promise<number[]> {
   for (let page = 1; ids.length < windowSize; page++) {
     const words = await catalog(page)
     for (const word of words.data) {
-      if (!word.is_added) ids.push(word.id)
+      if (!word.is_added && !word.is_personal) ids.push(word.id)
       if (ids.length >= windowSize) break
     }
     if (page >= words.last_page) break
@@ -125,6 +145,14 @@ export async function chooseRandomWordIds(count: number): Promise<number[]> {
 }
 
 export const addWords = (ids: number[]) => post<StudyTotals>('/study-words', JSON.stringify({ word_ids: ids }))
+
+export const addPersonalWord = (input: PersonalWordInput) => post<PersonalWordResult>('/personal-words', JSON.stringify(input))
+
+export const updatePersonalWord = (wordId: number, input: PersonalWordInput) => (
+  write<PersonalWordResult>('PATCH', `/personal-words/${wordId}`, JSON.stringify(input))
+)
+
+export const deletePersonalWord = (wordId: number) => write<DeletedPersonalWord>('DELETE', `/personal-words/${wordId}`)
 
 export const relearnWord = (wordId: number) => (
   post<StudyTotals & { word_id: number; status: 'learning' }>(`/study-words/${wordId}/relearn`, '{}')

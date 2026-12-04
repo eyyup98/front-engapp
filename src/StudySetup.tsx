@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, catalog, relearnWord, studyTotals } from './api'
-import type { CatalogPage, CatalogStatus, StudyProgress, WordSelection } from './api'
+import type { CatalogPage, CatalogStatus, CatalogWord, DeletedPersonalWord, PersonalWordResult, StudyProgress, StudyTotals, WordSelection } from './api'
 import CatalogSelect from './CatalogSelect'
+import PersonalWordDialog from './PersonalWordDialog'
+import type { PersonalWordAction } from './PersonalWordDialog'
+import PersonalWordMenu from './PersonalWordMenu'
 import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
@@ -40,16 +43,20 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   const [search, setSearch] = useState('')
   const [level, setLevel] = useState('')
   const [status, setStatus] = useState<CatalogStatus | ''>('')
+  const [mineOnly, setMineOnly] = useState(false)
   const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
   const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
   const [relearnError, setRelearnError] = useState('')
+  const [personalAction, setPersonalAction] = useState<PersonalWordAction | null>(null)
+  const [personalNotice, setPersonalNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
   const levelProgress = useRef<HTMLDetailsElement>(null)
   const query = search.trim()
-  const catalogKey = JSON.stringify([page, query, level, status])
+  const source = mineOnly ? 'mine' : undefined
+  const catalogKey = JSON.stringify([page, query, level, status, source])
   const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
   const words = currentCatalog?.words
   const catalogError = currentCatalog?.error
@@ -77,7 +84,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   useEffect(() => {
     if (!online || method !== 'manual') return
     const controller = new AbortController()
-    void catalog(page, { search: query, level, status: status || undefined }, controller.signal).then((result) => {
+    void catalog(page, { search: query, level, status: status || undefined, source }, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (page > result.last_page) {
         setPage(result.last_page)
@@ -90,7 +97,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
       else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
     })
     return () => controller.abort()
-  }, [online, method, page, query, level, status, catalogKey, refresh, onSessionExpired])
+  }, [online, method, page, query, level, status, source, catalogKey, refresh, onSessionExpired])
 
   function toggle(id: number) {
     setSelected((previous) => {
@@ -101,24 +108,60 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
     })
   }
 
+  function updateCatalogWord(wordId: number, update: (word: CatalogWord) => CatalogWord | undefined) {
+    setCatalogResult((current) => {
+      if (current?.key !== catalogKey || !current.words) return current
+
+      const data = current.words.data.flatMap((word) => {
+        if (word.id !== wordId) return [word]
+        const next = update(word)
+        if (!next || (status && status !== next.status) || (level && level !== next.level) || (mineOnly && !next.is_personal)) return []
+        return [next]
+      })
+      return { ...current, words: { ...current.words, data } }
+    })
+  }
+
+  function refreshProgress({ active_count, learned_count }: StudyTotals, removeSelection?: number) {
+    setTotals((current) => ({ ...current, active_count, learned_count }))
+    if (removeSelection !== undefined) {
+      setSelected((previous) => {
+        if (!previous.has(removeSelection)) return previous
+        const next = new Set(previous)
+        next.delete(removeSelection)
+        return next
+      })
+    }
+    setRefresh((previous) => previous + 1)
+  }
+
+  function openPersonalDialog(action: PersonalWordAction) {
+    setPersonalNotice('')
+    setPersonalAction(action)
+  }
+
+  function personalWordSaved(result: PersonalWordResult) {
+    const { word } = result
+    updateCatalogWord(word.id, () => word)
+    refreshProgress(result, word.is_added ? word.id : undefined)
+    const dictionary = word.is_personal ? '' : ' из общего словаря'
+    setPersonalNotice(`«${word.english}»${dictionary} · ${statusLabels[word.status]}`)
+  }
+
+  function personalWordDeleted(word: CatalogWord, result: DeletedPersonalWord) {
+    updateCatalogWord(result.word_id, () => undefined)
+    refreshProgress(result, result.word_id)
+    setPersonalNotice(`«${word.english}» удалено из каталога.`)
+  }
+
   async function returnToLearning(wordId: number) {
     if (relearningWordId !== null) return
     setRelearningWordId(wordId)
     setRelearnError('')
     try {
-      const { active_count, learned_count, status: nextStatus } = await relearnWord(wordId)
-      setTotals((current) => ({ ...current, active_count, learned_count }))
-      setCatalogResult((current) => {
-        if (current?.key !== catalogKey || !current.words) return current
-
-        const data = current.words.data.flatMap((word) => {
-          if (word.id !== wordId) return [word]
-          if (status && status !== nextStatus) return []
-          return [{ ...word, status: nextStatus }]
-        })
-        return { ...current, words: { ...current.words, data } }
-      })
-      setRefresh((previous) => previous + 1)
+      const progress = await relearnWord(wordId)
+      updateCatalogWord(wordId, (word) => ({ ...word, status: progress.status }))
+      refreshProgress(progress, wordId)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
       else setRelearnError('Не удалось вернуть слово в изучение. Повторите попытку.')
@@ -141,8 +184,8 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
 
   return (
     <section className="surface setup-panel" aria-label="Подготовка подхода">
-      {totals && (
-        <header className="setup-progress">
+      <header className="setup-progress">
+        <div className="setup-progress-controls">
           {levelCounts.length > 0 && (
             <details className="level-progress" ref={levelProgress}>
               <summary onKeyDown={(event) => {
@@ -175,12 +218,24 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
               </table>
             </details>
           )}
+          <button
+            type="button"
+            className="secondary-button add-personal-word"
+            aria-haspopup="dialog"
+            disabled={!online || relearningWordId !== null}
+            onClick={() => openPersonalDialog({ kind: 'add' })}
+          >
+            <span aria-hidden="true">+</span> Добавить своё
+          </button>
+        </div>
+        {totals && (
           <dl className="setup-totals" aria-live="polite">
             <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
             <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
           </dl>
-        </header>
-      )}
+        )}
+      </header>
+      <p className="personal-word-notice" role="status">{personalNotice}</p>
 
       {online ? (
         <>
@@ -197,16 +252,29 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
               </div>
               {method === 'manual' && (
                 <div className="catalog-filters">
-                  <input
-                    type="search"
-                    aria-label="Поиск по каталогу"
-                    placeholder="Поиск по каталогу"
-                    value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value)
-                      setPage(1)
-                    }}
-                  />
+                  <div className="catalog-query">
+                    <input
+                      type="search"
+                      aria-label="Поиск по каталогу"
+                      placeholder="Поиск по каталогу"
+                      value={search}
+                      onChange={(event) => {
+                        setSearch(event.target.value)
+                        setPage(1)
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button catalog-source-toggle"
+                      aria-pressed={mineOnly}
+                      onClick={() => {
+                        setMineOnly(!mineOnly)
+                        setPage(1)
+                      }}
+                    >
+                      Мои слова
+                    </button>
+                  </div>
                   <CatalogSelect
                     label="Уровень"
                     value={level}
@@ -265,34 +333,44 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                               <tr key={word.id}>
                                 <th scope="row" className="catalog-word" lang="en">{word.english}</th>
                                 <td className="catalog-translation">{word.russian}</td>
-                                <td className="catalog-level">{word.level}</td>
+                                <td className="catalog-level">{word.level ?? '—'}</td>
                                 <td>
                                   <span className="catalog-status" data-status={word.status}>{statusLabels[word.status]}</span>
                                 </td>
                                 <td>
-                                  {word.status === 'new' ? (
-                                    <button
-                                      type="button"
-                                      className="text-button catalog-action"
-                                      aria-label={`${selectionLabel} ${word.english}`}
-                                      aria-pressed={isSelected}
-                                      onClick={() => toggle(word.id)}
-                                    >
-                                      <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>
-                                      {selectionLabel}
-                                    </button>
-                                  ) : word.status === 'learned' ? (
-                                    <button
-                                      type="button"
-                                      className="text-button catalog-action"
-                                      aria-label={`${relearnLabel} ${word.english}`}
-                                      disabled={relearningWordId !== null}
-                                      onClick={() => void returnToLearning(word.id)}
-                                    >
-                                      <span aria-hidden="true">↻</span>
-                                      {relearnLabel}
-                                    </button>
-                                  ) : <span className="catalog-no-action">—</span>}
+                                  <div className="catalog-row-actions" data-personal={word.is_personal || undefined}>
+                                    {word.status === 'new' ? (
+                                      <button
+                                        type="button"
+                                        className="text-button catalog-action"
+                                        aria-label={`${selectionLabel} ${word.english}`}
+                                        aria-pressed={isSelected}
+                                        onClick={() => toggle(word.id)}
+                                      >
+                                        <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>
+                                        {selectionLabel}
+                                      </button>
+                                    ) : word.status === 'learned' ? (
+                                      <button
+                                        type="button"
+                                        className="text-button catalog-action"
+                                        aria-label={`${relearnLabel} ${word.english}`}
+                                        disabled={relearningWordId !== null}
+                                        onClick={() => void returnToLearning(word.id)}
+                                      >
+                                        <span aria-hidden="true">↻</span>
+                                        {relearnLabel}
+                                      </button>
+                                    ) : !word.is_personal && <span className="catalog-no-action">—</span>}
+                                    {word.is_personal && (
+                                      <PersonalWordMenu
+                                        english={word.english}
+                                        disabled={relearningWordId !== null}
+                                        onEdit={() => openPersonalDialog({ kind: 'edit', word })}
+                                        onDelete={() => openPersonalDialog({ kind: 'delete', word })}
+                                      />
+                                    )}
+                                  </div>
                                 </td>
                               </tr>
                             )
@@ -366,6 +444,16 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
           )}
         </>
       ) : <p>Подключитесь к сети, чтобы открыть каталог и подготовить подход.</p>}
+      {personalAction && (
+        <PersonalWordDialog
+          action={personalAction}
+          online={online}
+          onClose={() => setPersonalAction(null)}
+          onSessionExpired={onSessionExpired}
+          onSave={personalWordSaved}
+          onDelete={personalWordDeleted}
+        />
+      )}
     </section>
   )
 }
