@@ -10,6 +10,7 @@ import { changeWordStatus, chooseAnswer, finish, reveal, start, stepAfterCorrect
 import type { Attempt, Mode } from './study'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
+import { readWordLimit, saveWordLimit } from './wordLimit'
 import './App.css'
 
 const modeLabels: Record<Mode, string> = { mixed: 'Ru/Eng', ru: 'Ru', en: 'Eng' }
@@ -128,7 +129,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [mode, setMode] = useState<Mode>('mixed')
-  const [wordLimitInput, setWordLimitInput] = useState('')
+  const [wordLimitInput, setWordLimitInput] = useState(readWordLimit)
   const [booting, setBooting] = useState(true)
   const [needsLogin, setNeedsLogin] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
@@ -433,7 +434,10 @@ export default function App() {
             <StudySetup
               online={online}
               wordLimitInput={wordLimitInput}
-              onWordLimitChange={setWordLimitInput}
+              onWordLimitChange={(input) => {
+                setWordLimitInput(input)
+                saveWordLimit(input)
+              }}
               onPrepare={prepare}
               onSessionExpired={sessionExpired}
             />

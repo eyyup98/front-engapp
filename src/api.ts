@@ -126,7 +126,9 @@ export async function chooseRandomWordIds(count: number): Promise<number[]> {
 
 export const addWords = (ids: number[]) => post<StudyTotals>('/study-words', JSON.stringify({ word_ids: ids }))
 
-export const relearnWord = (wordId: number) => post<StudyTotals>(`/study-words/${wordId}/relearn`, '{}')
+export const relearnWord = (wordId: number) => (
+  post<StudyTotals & { word_id: number; status: 'learning' }>(`/study-words/${wordId}/relearn`, '{}')
+)
 
 export const preparePacket = (mode: Mode, wordLimit?: number) => (
   post<StudyPacket>('/study-sessions', JSON.stringify({ mode, word_limit: wordLimit }))

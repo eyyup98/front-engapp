@@ -1,12 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, catalog, relearnWord, studyTotals } from './api'
 import type { CatalogPage, CatalogStatus, StudyProgress, WordSelection } from './api'
+import CatalogSelect from './CatalogSelect'
+import useOutsidePointerDown from './useOutsidePointerDown'
+import { parseWordLimit } from './wordLimit'
 
 const levels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2']
 const statusLabels: Record<CatalogStatus, string> = {
-  new: 'Новые',
+  new: 'Новое',
   learning: 'В изучении',
   learned: 'Выучено',
+}
+const levelOptions = [{ value: '', label: 'Все уровни' }, ...levels.map((value) => ({ value, label: value }))]
+const statusOptions: { value: CatalogStatus | ''; label: string }[] = [
+  { value: '', label: 'Все статусы' },
+  { value: 'new', label: 'Новые' },
+  { value: 'learning', label: statusLabels.learning },
+  { value: 'learned', label: statusLabels.learned },
+]
+const wordPluralRules = new Intl.PluralRules('ru-RU')
+
+function formatWordCount(count: number, forms: { one: string; few: string; many: string }) {
+  const form = wordPluralRules.select(count)
+  return `${count.toLocaleString('ru-RU')} ${forms[form === 'one' || form === 'few' ? form : 'many']}`
 }
 
 interface Props {
@@ -31,11 +47,17 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
   const [relearnError, setRelearnError] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const levelProgress = useRef<HTMLDetailsElement>(null)
   const query = search.trim()
-  const catalogKey = JSON.stringify([page, query, level, status, refresh])
+  const catalogKey = JSON.stringify([page, query, level, status])
   const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
   const words = currentCatalog?.words
   const catalogError = currentCatalog?.error
+
+  const closeLevelProgress = useCallback(() => {
+    if (levelProgress.current?.open) levelProgress.current.open = false
+  }, [])
+  useOutsidePointerDown(levelProgress, closeLevelProgress)
 
   useEffect(() => {
     if (!online) return
@@ -68,7 +90,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
       else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
     })
     return () => controller.abort()
-  }, [online, method, page, query, level, status, catalogKey, onSessionExpired])
+  }, [online, method, page, query, level, status, catalogKey, refresh, onSessionExpired])
 
   function toggle(id: number) {
     setSelected((previous) => {
@@ -84,7 +106,18 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
     setRelearningWordId(wordId)
     setRelearnError('')
     try {
-      await relearnWord(wordId)
+      const { active_count, learned_count, status: nextStatus } = await relearnWord(wordId)
+      setTotals((current) => ({ ...current, active_count, learned_count }))
+      setCatalogResult((current) => {
+        if (current?.key !== catalogKey || !current.words) return current
+
+        const data = current.words.data.flatMap((word) => {
+          if (word.id !== wordId) return [word]
+          if (status && status !== nextStatus) return []
+          return [{ ...word, status: nextStatus }]
+        })
+        return { ...current, words: { ...current.words, data } }
+      })
       setRefresh((previous) => previous + 1)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
@@ -95,47 +128,59 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   }
 
   const amount = method === 'manual' ? selected.size : Number(count)
-  const limitText = wordLimitInput.trim()
-  const wordLimit = limitText ? Number(limitText) : undefined
-  const wordLimitValid = wordLimit === undefined
-    || (/^[0-9]+$/.test(limitText) && Number.isSafeInteger(wordLimit) && wordLimit >= 1)
+  const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
   const canPrepare = online && relearningWordId === null && totals !== null && wordLimitValid
     && Number.isSafeInteger(amount) && amount >= 0 && (amount > 0 || totals.active_count > 0)
+  const studyPoolCount = (totals?.active_count ?? 0) + selected.size
+  const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
+  const levelCounts = totals?.level_counts ?? []
+  const levelTotals = levelCounts.reduce((sum, { learned_count, total_count }) => ({
+    learned: sum.learned + learned_count,
+    total: sum.total + total_count,
+  }), { learned: 0, total: 0 })
 
   return (
-    <section className="surface setup-panel" aria-labelledby="setup-title">
-      <header className="panel-heading">
-        <h1 id="setup-title">Новый подход</h1>
-        {totals && (
+    <section className="surface setup-panel" aria-label="Подготовка подхода">
+      {totals && (
+        <header className="setup-progress">
+          {levelCounts.length > 0 && (
+            <details className="level-progress" ref={levelProgress}>
+              <summary onKeyDown={(event) => {
+                if (event.key === 'Escape') closeLevelProgress()
+              }}>Прогресс по уровням</summary>
+              <table aria-label="Прогресс по уровням">
+                <thead>
+                  <tr>
+                    <th scope="col">Уровень</th>
+                    <th scope="col">Выучено</th>
+                    <th scope="col">Всего</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {levelCounts.map(({ level, learned_count, total_count }) => (
+                    <tr key={level}>
+                      <th scope="row">{level}</th>
+                      <td>{learned_count.toLocaleString('ru-RU')}</td>
+                      <td>{total_count.toLocaleString('ru-RU')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row">Итого</th>
+                    <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
+                    <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </details>
+          )}
           <dl className="setup-totals" aria-live="polite">
             <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
             <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
           </dl>
-        )}
-        {totals?.level_counts && (
-          <details className="level-progress">
-            <summary>Прогресс по уровням</summary>
-            <table aria-label="Прогресс по уровням">
-              <thead>
-                <tr>
-                  <th scope="col">Уровень</th>
-                  <th scope="col">Выучено</th>
-                  <th scope="col">Всего</th>
-                </tr>
-              </thead>
-              <tbody>
-                {totals.level_counts.map(({ level, learned_count, total_count }) => (
-                  <tr key={level}>
-                    <th scope="row">{level}</th>
-                    <td>{learned_count.toLocaleString('ru-RU')}</td>
-                    <td>{total_count.toLocaleString('ru-RU')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-        )}
-      </header>
+        </header>
+      )}
 
       {online ? (
         <>
@@ -145,14 +190,12 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
             </div>
           )}
           <div className="setup-body">
-            <h2>Добавить слова</h2>
-            <div className="segmented selection-method" role="group" aria-label="Способ добавления">
-              <button type="button" aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>Из каталога</button>
-              <button type="button" aria-pressed={method === 'random'} onClick={() => setMethod('random')}>Случайно</button>
-            </div>
-
-            {method === 'manual' ? (
-              <div className="catalog">
+            <div className="setup-toolbar">
+              <div className="segmented selection-method" role="group" aria-label="Способ добавления слов">
+                <button type="button" aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>Из каталога</button>
+                <button type="button" aria-pressed={method === 'random'} onClick={() => setMethod('random')}>Случайно</button>
+              </div>
+              {method === 'manual' && (
                 <div className="catalog-filters">
                   <input
                     type="search"
@@ -164,35 +207,30 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                       setPage(1)
                     }}
                   />
-                  <label>
-                    <span>Уровень</span>
-                    <select
-                      value={level}
-                      onChange={(event) => {
-                        setLevel(event.target.value)
-                        setPage(1)
-                      }}
-                    >
-                      <option value="">Все уровни</option>
-                      {levels.map((value) => <option key={value} value={value}>{value}</option>)}
-                    </select>
-                  </label>
-                  <label>
-                    <span>Статус</span>
-                    <select
-                      value={status}
-                      onChange={(event) => {
-                        setStatus(event.target.value as CatalogStatus | '')
-                        setPage(1)
-                      }}
-                    >
-                      <option value="">Все статусы</option>
-                      {Object.entries(statusLabels).map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
+                  <CatalogSelect
+                    label="Уровень"
+                    value={level}
+                    options={levelOptions}
+                    onChange={(value) => {
+                      setLevel(value)
+                      setPage(1)
+                    }}
+                  />
+                  <CatalogSelect
+                    label="Статус"
+                    value={status}
+                    options={statusOptions}
+                    onChange={(value) => {
+                      setStatus(value)
+                      setPage(1)
+                    }}
+                  />
                 </div>
+              )}
+            </div>
+
+            {method === 'manual' ? (
+              <div className="catalog">
                 {relearnError && <div className="inline-error" role="alert">{relearnError}</div>}
                 {!currentCatalog ? <p role="status">Загружаем каталог…</p> : catalogError ? (
                   <div className="inline-error" role="alert">
@@ -200,45 +238,68 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                   </div>
                 ) : words && words.data.length > 0 ? (
                   <>
-                    <ul className="word-list" aria-label="Каталог слов">
-                      {words.data.map((word) => {
-                        const isNew = word.status === 'new'
-                        const Row = isNew ? 'label' : 'div'
-                        return (
-                          <li key={word.id}>
-                            <Row className={isNew ? 'word-row word-row-selectable' : 'word-row'}>
-                              {isNew && (
-                                <input
-                                  type="checkbox"
-                                  checked={selected.has(word.id)}
-                                  onChange={() => toggle(word.id)}
-                                />
-                              )}
-                              <span className="catalog-word" lang="en">{word.english}</span>
-                              <span className="catalog-translation">{word.russian}</span>
-                              {isNew ? (
-                                <span className="catalog-level">{word.level}</span>
-                              ) : (
-                                <div className="catalog-word-state">
-                                  <span className="catalog-status">{statusLabels[word.status]}</span>
-                                  {word.status === 'learned' && (
+                    <div className="catalog-table-scroll" tabIndex={0} role="region" aria-label="Каталог слов">
+                      <table className="catalog-table">
+                        <colgroup>
+                          <col className="catalog-word-column" />
+                          <col />
+                          <col className="catalog-level-column" />
+                          <col className="catalog-status-column" />
+                          <col className="catalog-action-column" />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th scope="col">Слово</th>
+                            <th scope="col">Перевод</th>
+                            <th scope="col">Уровень</th>
+                            <th scope="col">Статус</th>
+                            <th scope="col">Действие</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {words.data.map((word) => {
+                            const isSelected = selected.has(word.id)
+                            const selectionLabel = isSelected ? 'Выбрано' : 'Выбрать'
+                            const relearnLabel = relearningWordId === word.id ? 'Возвращаем…' : 'Учить заново'
+                            return (
+                              <tr key={word.id}>
+                                <th scope="row" className="catalog-word" lang="en">{word.english}</th>
+                                <td className="catalog-translation">{word.russian}</td>
+                                <td className="catalog-level">{word.level}</td>
+                                <td>
+                                  <span className="catalog-status" data-status={word.status}>{statusLabels[word.status]}</span>
+                                </td>
+                                <td>
+                                  {word.status === 'new' ? (
                                     <button
                                       type="button"
-                                      className="text-button"
-                                      aria-label={`Учить заново ${word.english}`}
+                                      className="text-button catalog-action"
+                                      aria-label={`${selectionLabel} ${word.english}`}
+                                      aria-pressed={isSelected}
+                                      onClick={() => toggle(word.id)}
+                                    >
+                                      <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>
+                                      {selectionLabel}
+                                    </button>
+                                  ) : word.status === 'learned' ? (
+                                    <button
+                                      type="button"
+                                      className="text-button catalog-action"
+                                      aria-label={`${relearnLabel} ${word.english}`}
                                       disabled={relearningWordId !== null}
                                       onClick={() => void returnToLearning(word.id)}
                                     >
-                                      {relearningWordId === word.id ? 'Возвращаем…' : 'Учить заново'}
+                                      <span aria-hidden="true">↻</span>
+                                      {relearnLabel}
                                     </button>
-                                  )}
-                                </div>
-                              )}
-                            </Row>
-                          </li>
-                        )
-                      })}
-                    </ul>
+                                  ) : <span className="catalog-no-action">—</span>}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                     {words.last_page > 1 && (
                       <nav className="catalog-pages" aria-label="Страницы каталога">
                         <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button>
@@ -256,8 +317,25 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
               </label>
             )}
           </div>
-          <footer className="setup-footer">
-            {method === 'manual' && <span>Выбрано {selected.size}</span>}
+          <footer className={method === 'manual' ? 'setup-footer setup-footer-catalog' : 'setup-footer'}>
+            {method === 'manual' && (
+              <div className="setup-preview" aria-live="polite">
+                {totals && (
+                  <>
+                    {studyPoolCount === 0 ? (
+                      <p>Выберите хотя бы одно слово, чтобы начать</p>
+                    ) : wordLimitValid && (
+                      <p className="setup-preview-count">
+                        В подходе — {formatWordCount(studyWordCount, { one: 'слово', few: 'слова', many: 'слов' })}
+                      </p>
+                    )}
+                    {selected.size > 0 && (
+                      <p>Добавим {formatWordCount(selected.size, { one: 'новое слово', few: 'новых слова', many: 'новых слов' })}</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             <div className="setup-start">
               <label className="count-field">
                 <span>Слов за подход</span>
