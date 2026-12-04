@@ -11,11 +11,13 @@ const statusLabels: Record<CatalogStatus, string> = {
 
 interface Props {
   online: boolean
+  wordLimitInput: string
+  onWordLimitChange: (input: string) => void
   onPrepare: (selection: WordSelection) => void
   onSessionExpired: () => void
 }
 
-export default function StudySetup({ online, onPrepare, onSessionExpired }: Props) {
+export default function StudySetup({ online, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState('0')
@@ -93,8 +95,12 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
   }
 
   const amount = method === 'manual' ? selected.size : Number(count)
-  const canPrepare = online && relearningWordId === null && totals !== null && Number.isSafeInteger(amount) && amount >= 0
-    && (amount > 0 || totals.active_count > 0)
+  const limitText = wordLimitInput.trim()
+  const wordLimit = limitText ? Number(limitText) : undefined
+  const wordLimitValid = wordLimit === undefined
+    || (/^[0-9]+$/.test(limitText) && Number.isSafeInteger(wordLimit) && wordLimit >= 1)
+  const canPrepare = online && relearningWordId === null && totals !== null && wordLimitValid
+    && Number.isSafeInteger(amount) && amount >= 0 && (amount > 0 || totals.active_count > 0)
 
   return (
     <section className="surface setup-panel" aria-labelledby="setup-title">
@@ -252,15 +258,34 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
           </div>
           <footer className="setup-footer">
             {method === 'manual' && <span>Выбрано {selected.size}</span>}
-            <button
-              type="button"
-              className="primary-button"
-              disabled={!canPrepare}
-              onClick={() => onPrepare(method === 'manual' ? { ids: [...selected] } : { count: amount })}
-            >
-              Начать подход
-            </button>
+            <div className="setup-start">
+              <label className="count-field">
+                <span>Слов за подход</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Все"
+                  value={wordLimitInput}
+                  aria-invalid={!wordLimitValid}
+                  aria-describedby={wordLimitValid ? undefined : 'study-word-limit-error'}
+                  onChange={(event) => onWordLimitChange(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!canPrepare}
+                onClick={() => onPrepare(method === 'manual' ? { ids: [...selected], wordLimit } : { count: amount, wordLimit })}
+              >
+                Начать подход
+              </button>
+            </div>
           </footer>
+          {!wordLimitValid && (
+            <p className="inline-error" id="study-word-limit-error" role="alert">
+              Укажите целое число от 1 или оставьте поле пустым.
+            </p>
+          )}
         </>
       ) : <p>Подключитесь к сети, чтобы открыть каталог и подготовить подход.</p>}
     </section>

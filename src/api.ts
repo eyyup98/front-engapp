@@ -29,7 +29,7 @@ interface CatalogFilters {
   status?: CatalogStatus
 }
 
-export type WordSelection = { ids: number[] } | { count: number }
+export type WordSelection = ({ ids: number[] } | { count: number }) & { wordLimit?: number }
 
 export class ApiError extends Error {
   status: number
@@ -128,7 +128,9 @@ export const addWords = (ids: number[]) => post<StudyTotals>('/study-words', JSO
 
 export const relearnWord = (wordId: number) => post<StudyTotals>(`/study-words/${wordId}/relearn`, '{}')
 
-export const preparePacket = (mode: Mode) => post<StudyPacket>('/study-sessions', JSON.stringify({ mode }))
+export const preparePacket = (mode: Mode, wordLimit?: number) => (
+  post<StudyPacket>('/study-sessions', JSON.stringify({ mode, word_limit: wordLimit }))
+)
 
 export function sendCompletion(id: string, body: string) {
   return post<StudySummary>(`/study-sessions/${encodeURIComponent(id)}/completion`, body)

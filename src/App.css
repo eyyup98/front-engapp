@@ -908,10 +908,15 @@
 }
 
 .setup-footer {
+  flex-wrap: wrap;
   margin-top: 20px;
 }
 
-.setup-footer .primary-button {
+.setup-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
   margin-left: auto;
 }
 

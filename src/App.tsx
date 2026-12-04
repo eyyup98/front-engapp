@@ -128,6 +128,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [mode, setMode] = useState<Mode>('mixed')
+  const [wordLimitInput, setWordLimitInput] = useState('')
   const [booting, setBooting] = useState(true)
   const [needsLogin, setNeedsLogin] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
@@ -258,6 +259,7 @@ export default function App() {
         if (user?.id !== identity.id) {
           plan.current = null
           setPreparation(null)
+          setWordLimitInput('')
         }
         setUser(identity)
         setAttempt(saved ?? null)
@@ -278,6 +280,7 @@ export default function App() {
       setUser(null)
       setAttempt(null)
       setPreparation(null)
+      setWordLimitInput('')
       plan.current = null
     })
   }
@@ -298,7 +301,7 @@ export default function App() {
           await addWords(currentPlan.ids)
           currentPlan.added = true
         }
-        const packet = await preparePacket(currentPlan.mode)
+        const packet = await preparePacket(currentPlan.mode, words.wordLimit)
         if (packet.cards.length === 0) throw new Error('Сервер вернул пустой набор карточек.')
         draft = await persist(null, {
           userId: user.id,
@@ -426,8 +429,15 @@ export default function App() {
                 </div>
               )}
             </section>
-          ) : !attempt ? <StudySetup online={online} onPrepare={prepare} onSessionExpired={sessionExpired} />
-          : attempt.phase === 'active' ? (
+          ) : !attempt ? (
+            <StudySetup
+              online={online}
+              wordLimitInput={wordLimitInput}
+              onWordLimitChange={setWordLimitInput}
+              onPrepare={prepare}
+              onSessionExpired={sessionExpired}
+            />
+          ) : attempt.phase === 'active' ? (
             <StudyCard
               attempt={attempt}
               busy={busy}
