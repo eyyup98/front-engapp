@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, catalog, studyTotals } from './api'
+import { ApiError, catalog, relearnWord, studyTotals } from './api'
 import type { CatalogPage, CatalogStatus, StudyTotals, WordSelection } from './api'
 
 const levels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2']
@@ -26,6 +26,8 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyTotals | null>(null)
   const [totalsError, setTotalsError] = useState('')
+  const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
+  const [relearnError, setRelearnError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const query = search.trim()
   const catalogKey = JSON.stringify([page, query, level, status, refresh])
@@ -37,6 +39,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
     if (!online) return
     const controller = new AbortController()
     void studyTotals(controller.signal).then((value) => {
+      if (controller.signal.aborted) return
       setTotals(value)
       setTotalsError('')
     }).catch((error: unknown) => {
@@ -51,7 +54,12 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
     if (!online || method !== 'manual') return
     const controller = new AbortController()
     void catalog(page, { search: query, level, status: status || undefined }, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setCatalogResult({ key: catalogKey, words: result })
+      if (controller.signal.aborted) return
+      if (page > result.last_page) {
+        setPage(result.last_page)
+        return
+      }
+      setCatalogResult({ key: catalogKey, words: result })
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
@@ -69,8 +77,23 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
     })
   }
 
+  async function returnToLearning(wordId: number) {
+    if (relearningWordId !== null) return
+    setRelearningWordId(wordId)
+    setRelearnError('')
+    try {
+      await relearnWord(wordId)
+      setRefresh((previous) => previous + 1)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onSessionExpired()
+      else setRelearnError('Не удалось вернуть слово в изучение. Повторите попытку.')
+    } finally {
+      setRelearningWordId(null)
+    }
+  }
+
   const amount = method === 'manual' ? selected.size : Number(count)
-  const canPrepare = online && totals !== null && Number.isSafeInteger(amount) && amount >= 0
+  const canPrepare = online && relearningWordId === null && totals !== null && Number.isSafeInteger(amount) && amount >= 0
     && (amount > 0 || totals.active_count > 0)
 
   return (
@@ -78,7 +101,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
       <header className="panel-heading">
         <h1 id="setup-title">Новый подход</h1>
         {totals && (
-          <dl className="setup-totals">
+          <dl className="setup-totals" aria-live="polite">
             <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
             <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
           </dl>
@@ -141,6 +164,7 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
                     </select>
                   </label>
                 </div>
+                {relearnError && <div className="inline-error" role="alert">{relearnError}</div>}
                 {!currentCatalog ? <p role="status">Загружаем каталог…</p> : catalogError ? (
                   <div className="inline-error" role="alert">
                     {catalogError} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
@@ -166,7 +190,20 @@ export default function StudySetup({ online, onPrepare, onSessionExpired }: Prop
                               {isNew ? (
                                 <span className="catalog-level">{word.level}</span>
                               ) : (
-                                <span className="catalog-status">{statusLabels[word.status]}</span>
+                                <div className="catalog-word-state">
+                                  <span className="catalog-status">{statusLabels[word.status]}</span>
+                                  {word.status === 'learned' && (
+                                    <button
+                                      type="button"
+                                      className="text-button"
+                                      aria-label={`Учить заново ${word.english}`}
+                                      disabled={relearningWordId !== null}
+                                      onClick={() => void returnToLearning(word.id)}
+                                    >
+                                      {relearningWordId === word.id ? 'Возвращаем…' : 'Учить заново'}
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </Row>
                           </li>

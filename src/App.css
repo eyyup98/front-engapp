@@ -823,11 +823,25 @@
   font-size: .72rem;
 }
 
-.catalog-status {
+.catalog-word-state {
   grid-column: 4;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.catalog-status {
   color: var(--violet-ink);
   font-size: .84rem;
   font-weight: 650;
+}
+
+.catalog-word-state .text-button {
+  min-height: 32px;
+  font-size: .84rem;
+  white-space: nowrap;
 }
 
 .catalog-pages,
@@ -1043,8 +1057,9 @@
     grid-template-columns: 17px minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .catalog-status {
+  .catalog-word-state {
     grid-column: 2 / -1;
+    justify-content: space-between;
   }
 
   .catalog-level {
