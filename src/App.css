@@ -303,6 +303,7 @@
 }
 
 .flashcard {
+  container-type: inline-size;
   display: flex;
   position: relative;
   min-width: 0;
@@ -319,12 +320,44 @@
 }
 
 .card-prompt {
-  max-width: 100%;
+  --card-prompt-min-size: 1.5rem;
+  width: 100%;
   margin: 0;
   font-size: clamp(2.9rem, 7vw, 6.4rem);
   font-weight: 790;
   line-height: .99;
   letter-spacing: -.045em;
+}
+
+.card-prompt[data-phrase="true"] {
+  font-size: clamp(var(--card-prompt-min-size), 11cqi, 3rem);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+.card-prompt[data-break-word="true"] {
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
+}
+
+.card-prompt-measure {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: min-content;
+  visibility: hidden;
+  pointer-events: none;
+  text-wrap: wrap;
+}
+
+.card-prompt-measure[data-phrase="false"] {
+  white-space: nowrap;
+}
+
+.card-ipa,
+.revealed-word {
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 
@@ -337,7 +370,6 @@
 .revealed-word {
   margin: 13px 0 0;
   color: var(--violet-ink);
-  overflow-wrap: anywhere;
   font-size: clamp(1.26rem, 2.3vw, 1.75rem);
   font-weight: 660;
 }
@@ -519,6 +551,7 @@
 .choices {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: clamp(12px, 1.7vw, 26px);
   margin-top: clamp(40px, 9.5vh, 94px);
@@ -526,15 +559,18 @@
 
 .choice {
   min-width: 108px;
+  max-width: min(100%, 30rem);
   min-height: 43px;
   padding: 9px 25px;
   border: 1px solid #cdd1f2;
-  border-radius: 999px;
+  border-radius: 22px;
   background: linear-gradient(#eeeffd, #e3e5f9);
   box-shadow: 0 4px 7px #51568b0c;
   color: #4a5474;
   font-size: 1.035rem;
   font-weight: 665;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
   transition: background .17s, border-color .17s, color .17s, box-shadow .17s;
 }
 

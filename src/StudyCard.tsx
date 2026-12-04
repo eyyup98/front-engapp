@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readRecording } from './offline'
 import { cardTotal } from './study'
 import type { Accent, Attempt, Recording, Word, WordAction } from './study'
@@ -96,8 +96,45 @@ interface Props {
   onPause: () => void
 }
 
+function fitPrompt(heading: HTMLHeadingElement, width: number) {
+  // Measure the widest unbroken part of the text with the card's actual typography.
+  const measure = heading.cloneNode(true) as HTMLHeadingElement
+  measure.classList.add('card-prompt-measure')
+  measure.setAttribute('aria-hidden', 'true')
+  measure.style.removeProperty('font-size')
+  delete measure.dataset.breakWord
+  heading.after(measure)
+
+  try {
+    delete heading.dataset.breakWord
+    const fits = () => measure.getBoundingClientRect().width <= width
+    if (fits()) {
+      heading.style.removeProperty('font-size')
+      return
+    }
+
+    let upperBound = parseFloat(getComputedStyle(measure).fontSize)
+    measure.style.fontSize = 'var(--card-prompt-min-size)'
+    let fittedSize = parseFloat(getComputedStyle(measure).fontSize)
+    if (fits()) {
+      while (upperBound - fittedSize > .5) {
+        const size = (fittedSize + upperBound) / 2
+        measure.style.fontSize = `${size}px`
+        if (fits()) fittedSize = size
+        else upperBound = size
+      }
+    } else {
+      heading.dataset.breakWord = 'true'
+    }
+    heading.style.fontSize = `${fittedSize}px`
+  } finally {
+    measure.remove()
+  }
+}
+
 export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus, onPause }: Props) {
   const card = attempt.packet.cards[attempt.index]
+  const prompt = useRef<HTMLHeadingElement>(null)
   const presentation = attempt.history.at(-1)
   const revealed = Boolean(presentation?.revealed_at)
   const firstAnswer = presentation?.answer?.option_id
@@ -105,6 +142,30 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
   const wrong = firstAnswer !== undefined && !correct
   const englishPrompt = card.direction === 'en_ru'
   const action = card.kind === 'learning' ? 'learned' : 'relearn'
+
+  useLayoutEffect(() => {
+    const heading = prompt.current
+    if (!heading) return
+
+    let width = 0
+    const resize = () => {
+      width = heading.getBoundingClientRect().width
+      if (width > 0) fitPrompt(heading, width)
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (heading.getBoundingClientRect().width !== width) resize()
+    })
+    resize()
+    observer.observe(heading)
+    window.addEventListener('resize', resize)
+    document.fonts.addEventListener('loadingdone', resize)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', resize)
+      document.fonts.removeEventListener('loadingdone', resize)
+    }
+  }, [card.id, card.prompt])
 
   return (
     <section className="study-screen" aria-label="Текущий подход">
@@ -120,7 +181,14 @@ export default function StudyCard({ attempt, busy, onAnswer, onReveal, onStatus,
         </button>
         <article className="flashcard" aria-label={card.kind === 'review' ? 'Повторение' : 'Карточка'}>
           {card.kind === 'review' && <span className="review-label">Повторение</span>}
-          <h1 className="card-prompt" lang={englishPrompt ? 'en' : 'ru'}>{card.prompt}</h1>
+          <h1
+            ref={prompt}
+            className="card-prompt"
+            lang={englishPrompt ? 'en' : 'ru'}
+            data-phrase={/\S\s+\S/.test(card.prompt)}
+          >
+            {card.prompt}
+          </h1>
           {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
           {(englishPrompt || revealed) && (
             <>
