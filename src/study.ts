@@ -1,13 +1,12 @@
 export type Mode = 'mixed' | 'ru' | 'en'
 export type Direction = 'en_ru' | 'ru_en'
-export type Accent = 'en-GB' | 'en-US'
 export type WordAction = 'learned' | 'relearn'
 
 export interface Recording {
   url: string
   source: string
-  license: string
-  license_url: string
+  license: string | null
+  license_url: string | null
   attribution: string
 }
 
@@ -17,7 +16,7 @@ export interface Word {
   russian: string
   ipa: string | null
   level: string | null
-  audio: Partial<Record<Accent, Recording>> | null
+  audio: Record<string, Recording> | null
 }
 
 export interface Card {

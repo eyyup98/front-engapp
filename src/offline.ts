@@ -130,10 +130,15 @@ export async function cacheApplication(): Promise<void> {
   })
 }
 
+const isPersonalRecording = (url: string) => url.startsWith('/api/personal-word-audio/')
+
 async function storeRecording(url: string): Promise<'saved' | 'unavailable' | 'failed'> {
   try {
     if (await readRecording(url)) return 'saved'
-    const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12_000) })
+    const response = await fetch(url, {
+      credentials: isPersonalRecording(url) ? 'same-origin' : 'omit',
+      signal: AbortSignal.timeout(12_000),
+    })
     if (response.status === 404 || response.status === 410) return 'unavailable'
     if (!response.ok) return 'failed'
 
@@ -150,7 +155,7 @@ async function storeRecording(url: string): Promise<'saved' | 'unavailable' | 'f
 
 export async function cacheRecordings(cards: Card[], onProgress: (done: number, total: number) => void) {
   const urls = [...new Set(cards.flatMap(({ word }) => Object.values(word.audio ?? {}).map(({ url }) => url)))].filter(
-    (url) => url.startsWith('https://'),
+    (url) => isPersonalRecording(url) || url.startsWith('https://'),
   )
   const counts = { saved: 0, unavailable: 0, failed: 0 }
   let done = 0

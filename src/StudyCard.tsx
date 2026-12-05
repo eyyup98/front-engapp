@@ -1,36 +1,40 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readRecording } from './offline'
 import { cardTotal } from './study'
-import type { Accent, Attempt, Recording, Word, WordAction } from './study'
+import type { Attempt, Recording, Word, WordAction } from './study'
 
-const accents: Record<Accent, { label: string; name: string }> = {
-  'en-GB': { label: 'UK', name: 'британское' },
-  'en-US': { label: 'US', name: 'американское' },
+const accents: Record<string, { label: string; name: string }> = {
+  'en-GB': { label: 'UK', name: 'британское произношение' },
+  'en-US': { label: 'US', name: 'американское произношение' },
+  unknown: { label: 'Аудио', name: 'произношение' },
 }
 
 interface LocalRecording {
-  accent: Accent
+  variant: string
+  label: string
+  name: string
   src: string
   credit: Recording
 }
 
 function Pronunciation({ word }: { word: Word }) {
   const [recordings, setRecordings] = useState<LocalRecording[]>([])
-  const [preferred, setPreferred] = useState<Accent>('en-GB')
+  const [preferred, setPreferred] = useState('en-GB')
   const [playbackError, setPlaybackError] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
 
   useEffect(() => {
     let active = true
     const localUrls: string[] = []
-    void Promise.all((Object.keys(accents) as Accent[]).map(async (accent) => {
-      const credit = word.audio?.[accent]
-      if (!credit) return null
+    const entries = Object.entries(word.audio ?? {}).sort(([first], [second]) => first.localeCompare(second, 'en', { numeric: true }))
+    void Promise.all(entries.map(async ([variant, credit]) => {
       const blob = await readRecording(credit.url).catch(() => undefined)
       if (!active || !blob) return null
       const src = URL.createObjectURL(blob)
       localUrls.push(src)
-      return { accent, src, credit }
+      const [prefix, number] = variant.split(/-(?=\d)/, 2)
+      const { name, label } = accents[prefix] ?? accents.unknown
+      return { variant, label: number ? `${label} ${number}` : label, name, src, credit }
     })).then((tracks) => {
       if (active) setRecordings(tracks.filter((track) => track !== null))
     })
@@ -40,7 +44,7 @@ function Pronunciation({ word }: { word: Word }) {
     }
   }, [word.audio])
 
-  const track = recordings.find((item) => item.accent === preferred) ?? recordings[0]
+  const track = recordings.find((item) => item.variant === preferred) ?? recordings[0]
   if (!track) return null
 
   function play(recording: LocalRecording) {
@@ -58,16 +62,16 @@ function Pronunciation({ word }: { word: Word }) {
         <button
           className="speaker-button"
           type="button"
-          aria-label={`Воспроизвести ${accents[track.accent].name} произношение`}
+          aria-label={`Воспроизвести ${track.name}`}
           onClick={() => play(track)}
         >
           <span className="speaker-icon" aria-hidden="true" />
         </button>
         {recordings.length > 1 && (
           <div className="accent-selector" role="group" aria-label="Выбрать английское произношение">
-            {recordings.map(({ accent }) => (
-              <button key={accent} type="button" aria-pressed={accent === track.accent} onClick={() => setPreferred(accent)}>
-                {accents[accent].label}
+            {recordings.map(({ variant, label }) => (
+              <button key={variant} type="button" aria-pressed={variant === track.variant} onClick={() => setPreferred(variant)}>
+                {label}
               </button>
             ))}
           </div>
@@ -76,8 +80,9 @@ function Pronunciation({ word }: { word: Word }) {
           <summary aria-label="Источник аудиозаписи">i</summary>
           <div className="audio-credit-body">
             <a href={track.credit.source} target="_blank" rel="noreferrer">{track.credit.attribution || 'Источник'}</a>
-            {' · '}
-            <a href={track.credit.license_url} target="_blank" rel="noreferrer">{track.credit.license}</a>
+            {track.credit.license && (track.credit.license_url ? (
+              <> · <a href={track.credit.license_url} target="_blank" rel="noreferrer">{track.credit.license}</a></>
+            ) : ` · ${track.credit.license}`)}
           </div>
         </details>
       </div>

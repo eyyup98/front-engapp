@@ -16,6 +16,10 @@ export interface StudyProgress extends StudyTotals {
 }
 
 export type CatalogStatus = 'new' | 'learning' | 'learned'
+export type CatalogSort = 'english' | 'status' | 'section' | 'id'
+export type SortDirection = 'asc' | 'desc'
+export const catalogLevels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const
+export type CatalogSection = 'all' | 'mine' | (typeof catalogLevels)[number]
 
 export interface CatalogWord extends Word {
   is_added: boolean
@@ -34,6 +38,8 @@ interface CatalogFilters {
   level?: string
   status?: CatalogStatus
   source?: 'mine'
+  sort?: CatalogSort
+  direction?: SortDirection
 }
 
 interface PersonalWordInput {
@@ -44,7 +50,8 @@ interface PersonalWordInput {
 
 export type PersonalWordResult = StudyTotals & { word: CatalogWord }
 export type DeletedPersonalWord = StudyTotals & { word_id: number }
-export type WordSelection = ({ ids: number[] } | { count: number }) & { wordLimit?: number }
+export type WordSelection = ({ ids: number[] } | { count: number; section: CatalogSection }) & { wordLimit?: number }
+type AddedWords = StudyTotals & { added_word_ids: number[] }
 type WriteMethod = 'POST' | 'PATCH' | 'DELETE'
 
 export class ApiError extends Error {
@@ -110,41 +117,26 @@ export async function login(email: string, password: string) {
 
 export const logout = () => post<void>('/logout', '{}')
 
-export function catalog(page: number, { search, level, status, source }: CatalogFilters = {}, signal?: AbortSignal) {
+export function catalog(page: number, { search, level, status, source, sort, direction }: CatalogFilters = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (search) query.set('search', search)
   if (level) query.set('level', level)
   if (status) query.set('status', status)
   if (source) query.set('source', source)
+  if (sort) {
+    query.set('sort', sort)
+    if (direction) query.set('direction', direction)
+  }
   return request<CatalogPage>(`/words?${query}`, { signal })
 }
 
 export const studyTotals = (signal?: AbortSignal) => request<StudyProgress>('/study-words', { signal })
 
-export async function chooseRandomWordIds(count: number): Promise<number[]> {
-  if (count === 0) return []
+export const addWords = (ids: number[]) => post<AddedWords>('/study-words', JSON.stringify({ word_ids: ids }))
 
-  const ids: number[] = []
-  const windowSize = count * 3
-  for (let page = 1; ids.length < windowSize; page++) {
-    const words = await catalog(page)
-    for (const word of words.data) {
-      if (!word.is_added && !word.is_personal) ids.push(word.id)
-      if (ids.length >= windowSize) break
-    }
-    if (page >= words.last_page) break
-  }
-
-  for (let index = ids.length - 1; index > 0; index--) {
-    const other = Math.floor(Math.random() * (index + 1))
-    const value = ids[index]
-    ids[index] = ids[other]
-    ids[other] = value
-  }
-  return ids.slice(0, count)
-}
-
-export const addWords = (ids: number[]) => post<StudyTotals>('/study-words', JSON.stringify({ word_ids: ids }))
+export const addRandomWords = (count: number, section: CatalogSection, requestId: string) => (
+  post<AddedWords>('/study-words', JSON.stringify({ count, section, request_id: requestId }))
+)
 
 export const addPersonalWord = (input: PersonalWordInput) => post<PersonalWordResult>('/personal-words', JSON.stringify(input))
 

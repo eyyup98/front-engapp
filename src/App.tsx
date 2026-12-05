@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, addWords, chooseRandomWordIds, currentUser, login, logout, preparePacket, sendCompletion } from './api'
+import { ApiError, addRandomWords, addWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
 import type { User, WordSelection } from './api'
 import {
   AttemptChanged, cacheApplication, cacheRecordings, readAttempt, readIdentity, registerStudyWorker,
@@ -19,7 +19,7 @@ const modes = Object.keys(modeLabels) as Mode[]
 interface Plan {
   selection: WordSelection
   mode: Mode
-  ids?: number[]
+  requestId?: string
   added?: boolean
 }
 
@@ -138,7 +138,9 @@ export default function App() {
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
   const [deletedWordNotice, setDeletedWordNotice] = useState<{ english: string } | null>(null)
+  const [randomAdded, setRandomAdded] = useState<number | null>(null)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
+  const preparing = preparation !== null || attempt?.phase === 'preparing'
   const lock = useRef(false)
   const plan = useRef<Plan | null>(null)
 
@@ -157,6 +159,12 @@ export default function App() {
     }, 2000)
     return () => window.clearTimeout(timer)
   }, [deletedWordNotice])
+
+  useEffect(() => {
+    if (randomAdded === null || preparing) return
+    const timer = window.setTimeout(() => setRandomAdded(null), 4200)
+    return () => window.clearTimeout(timer)
+  }, [randomAdded, preparing])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -300,6 +308,7 @@ export default function App() {
       setUser(null)
       setAttempt(null)
       setPreparation(null)
+      setRandomAdded(null)
       setWordLimitInput('')
       plan.current = null
     })
@@ -307,7 +316,10 @@ export default function App() {
 
   function prepare(selection?: WordSelection, useSavedAudio = false) {
     if (!user || lock.current) return
-    if (selection) plan.current = { selection, mode }
+    if (selection) {
+      plan.current = { selection, mode }
+      setRandomAdded(null)
+    }
     setPreparation({ message: 'Запрашиваем карточки…' })
 
     void run(async () => {
@@ -316,9 +328,19 @@ export default function App() {
         const currentPlan = plan.current
         if (!currentPlan) throw new Error('Выберите слова для нового подхода.')
         const { selection: words } = currentPlan
-        currentPlan.ids ??= 'ids' in words ? words.ids : await chooseRandomWordIds(words.count)
-        if (currentPlan.ids.length && !currentPlan.added) {
-          await addWords(currentPlan.ids)
+        if (!currentPlan.added) {
+          if ('ids' in words) {
+            if (words.ids.length) await addWords(words.ids)
+          } else if (words.count > 0) {
+            currentPlan.requestId ??= crypto.randomUUID()
+            const result = await addRandomWords(words.count, words.section, currentPlan.requestId)
+            setRandomAdded(result.added_word_ids.length)
+            if (result.active_count === 0) {
+              plan.current = null
+              setPreparation(null)
+              throw new Error('В выбранном разделе нет новых слов. Выберите другой раздел.')
+            }
+          }
           currentPlan.added = true
         }
         const packet = await preparePacket(currentPlan.mode, words.wordLimit)
@@ -377,8 +399,6 @@ export default function App() {
     })
   }
 
-  const preparing = preparation !== null || attempt?.phase === 'preparing'
-
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -424,7 +444,10 @@ export default function App() {
 
       <div className="app-toast-slot" role="status">
         {deletedWordNotice && (
-          <p className="personal-word-toast">„<span lang="en">{deletedWordNotice.english}</span>“ удалено</p>
+          <p className="app-toast">„<span lang="en">{deletedWordNotice.english}</span>“ удалено</p>
+        )}
+        {randomAdded !== null && (
+          <p className="app-toast">Добавлено новых слов — {randomAdded.toLocaleString('ru-RU')}</p>
         )}
       </div>
 

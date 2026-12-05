@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, catalog, relearnWord, studyTotals } from './api'
-import type { CatalogPage, CatalogStatus, CatalogWord, DeletedPersonalWord, PersonalWordResult, StudyProgress, StudyTotals, WordSelection } from './api'
+import { ApiError, catalog, catalogLevels, relearnWord, studyTotals } from './api'
+import type { CatalogPage, CatalogSection, CatalogSort, CatalogStatus, CatalogWord, DeletedPersonalWord, PersonalWordResult, SortDirection, StudyProgress, StudyTotals, WordSelection } from './api'
 import CatalogSelect from './CatalogSelect'
 import PersonalWordDialog from './PersonalWordDialog'
 import type { PersonalWordAction } from './PersonalWordDialog'
@@ -8,14 +8,12 @@ import PersonalWordMenu from './PersonalWordMenu'
 import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
-const levels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const
 const personalSectionLabel = 'Мои слова'
 const sectionOptions = [
   { value: 'all', label: 'Все слова' },
   { value: 'mine', label: personalSectionLabel, emphasized: true },
-  ...levels.map((value) => ({ value, label: value, dividerBefore: value === 'A0' })),
+  ...catalogLevels.map((value) => ({ value, label: value, dividerBefore: value === 'A0' })),
 ] as const
-type CatalogSection = (typeof sectionOptions)[number]['value']
 
 const statusLabels: Record<CatalogStatus, string> = {
   new: 'Новое',
@@ -27,6 +25,13 @@ const statusOptions: { value: CatalogStatus | ''; label: string }[] = [
   { value: 'new', label: 'Новые' },
   { value: 'learning', label: statusLabels.learning },
   { value: 'learned', label: statusLabels.learned },
+]
+const sortOptions: { value: CatalogSort | ''; label: string }[] = [
+  { value: '', label: 'По умолчанию' },
+  { value: 'english', label: 'Английское слово' },
+  { value: 'status', label: 'Статус' },
+  { value: 'section', label: 'Раздел' },
+  { value: 'id', label: 'ID карточки' },
 ]
 const wordPluralRules = new Intl.PluralRules('ru-RU')
 
@@ -48,9 +53,12 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState('0')
+  const [randomSection, setRandomSection] = useState<CatalogSection>('all')
   const [search, setSearch] = useState('')
   const [section, setSection] = useState<CatalogSection>('all')
   const [status, setStatus] = useState<CatalogStatus | ''>('')
+  const [sort, setSort] = useState<CatalogSort | ''>('')
+  const [direction, setDirection] = useState<SortDirection>('asc')
   const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
@@ -66,7 +74,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   const source = mineOnly ? 'mine' : undefined
   const level = section === 'all' || section === 'mine' ? undefined : section
   const searchLabel = mineOnly ? 'Поиск по своим словам' : 'Поиск по каталогу'
-  const catalogKey = JSON.stringify([page, query, section, status])
+  const catalogKey = JSON.stringify([page, query, section, status, sort, direction])
   const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
   const words = currentCatalog?.words
   const catalogError = currentCatalog?.error
@@ -94,7 +102,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
   useEffect(() => {
     if (!online || method !== 'manual') return
     const controller = new AbortController()
-    void catalog(page, { search: query, level, status: status || undefined, source }, controller.signal).then((result) => {
+    void catalog(page, { search: query, level, status: status || undefined, source, sort: sort || undefined, direction }, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (page > result.last_page) {
         setPage(result.last_page)
@@ -107,7 +115,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
       else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
     })
     return () => controller.abort()
-  }, [online, method, page, query, level, status, source, catalogKey, refresh, onSessionExpired])
+  }, [online, method, page, query, level, status, source, sort, direction, catalogKey, refresh, onSessionExpired])
 
   function toggle(id: number) {
     setSelected((previous) => {
@@ -290,6 +298,30 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                       setPage(1)
                     }}
                   />
+                  <div className="catalog-sort">
+                    <CatalogSelect
+                      label="Сортировка"
+                      value={sort}
+                      options={sortOptions}
+                      onChange={(value) => {
+                        setSort(value)
+                        setPage(1)
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="catalog-sort-direction"
+                      aria-label={direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
+                      title={direction === 'asc' ? 'По возрастанию (ASC)' : 'По убыванию (DESC)'}
+                      disabled={!sort}
+                      onClick={() => {
+                        setDirection((current) => current === 'asc' ? 'desc' : 'asc')
+                        setPage(1)
+                      }}
+                    >
+                      <span aria-hidden="true">{direction === 'asc' ? '↑' : '↓'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -386,10 +418,13 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                 ) : <p>Слова не найдены.</p>}
               </div>
             ) : (
-              <label className="count-field">
-                <span>Сколько новых слов добавить</span>
-                <input type="number" min="0" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
-              </label>
+              <div className="random-fields">
+                <label className="count-field">
+                  <span>Сколько новых слов добавить</span>
+                  <input type="number" min="0" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
+                </label>
+                <CatalogSelect label="Раздел" value={randomSection} options={sectionOptions} onChange={setRandomSection} />
+              </div>
             )}
           </div>
           <footer className={method === 'manual' ? 'setup-footer setup-footer-catalog' : 'setup-footer'}>
@@ -428,7 +463,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
                 type="button"
                 className="primary-button"
                 disabled={!canPrepare}
-                onClick={() => onPrepare(method === 'manual' ? { ids: [...selected], wordLimit } : { count: amount, wordLimit })}
+                onClick={() => onPrepare(method === 'manual' ? { ids: [...selected], wordLimit } : { count: amount, section: randomSection, wordLimit })}
               >
                 Начать подход
               </button>
