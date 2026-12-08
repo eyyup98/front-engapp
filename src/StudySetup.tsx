@@ -42,6 +42,7 @@ function formatWordCount(count: number, forms: { one: string; few: string; many:
 
 interface Props {
   online: boolean
+  catalogRevision: number
   wordLimitInput: string
   onWordLimitChange: (input: string) => void
   onPrepare: (selection: WordSelection) => void
@@ -49,7 +50,7 @@ interface Props {
   onPersonalWordDeleted: (english: string) => void
 }
 
-export default function StudySetup({ online, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
+export default function StudySetup({ online, catalogRevision, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState('0')
@@ -97,7 +98,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
       else setTotalsError('Не удалось загрузить количество слов в изучении.')
     })
     return () => controller.abort()
-  }, [online, refresh, onSessionExpired])
+  }, [online, catalogRevision, refresh, onSessionExpired])
 
   useEffect(() => {
     if (!online || method !== 'manual') return
@@ -115,7 +116,7 @@ export default function StudySetup({ online, wordLimitInput, onWordLimitChange, 
       else setCatalogResult({ key: catalogKey, error: 'Не удалось загрузить каталог слов.' })
     })
     return () => controller.abort()
-  }, [online, method, page, query, level, status, source, sort, direction, catalogKey, refresh, onSessionExpired])
+  }, [online, method, page, query, level, status, source, sort, direction, catalogKey, catalogRevision, refresh, onSessionExpired])
 
   function toggle(id: number) {
     setSelected((previous) => {

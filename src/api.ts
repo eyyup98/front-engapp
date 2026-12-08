@@ -4,7 +4,14 @@ export interface User {
   id: number
   name: string
   email: string
+  can_sync_english_galaxy?: boolean
 }
+
+export type GalaxySyncStatus =
+  | { state: 'idle' | 'running' }
+  | { state: 'token_required' | 'failed'; message?: string }
+  | { state: 'preview'; total: number; matched: number; missing_level_ids: number[]; snapshot: string }
+  | { state: 'succeeded'; added: number; downloaded_tracks: number }
 
 export interface StudyTotals {
   active_count: number
@@ -116,6 +123,10 @@ export async function login(email: string, password: string) {
 }
 
 export const logout = () => post<void>('/logout', '{}')
+
+export const englishGalaxyStatus = (signal?: AbortSignal) => request<GalaxySyncStatus>('/english-galaxy/sync', { signal })
+
+export const syncEnglishGalaxy = (token?: string) => post<GalaxySyncStatus>('/english-galaxy/sync', JSON.stringify({ token }))
 
 export function catalog(page: number, { search, level, status, source, sort, direction }: CatalogFilters = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })

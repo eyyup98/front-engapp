@@ -273,6 +273,11 @@
   justify-self: start;
 }
 
+.account-sync-button {
+  min-width: 0;
+  text-align: start;
+}
+
 .app-toast-slot {
   position: sticky;
   z-index: 3;
@@ -819,7 +824,7 @@
   font-weight: 650;
 }
 
-.login-panel input {
+:is(.login-panel, .galaxy-sync-form) input {
   width: 100%;
   min-height: 44px;
   padding: 9px 12px;
@@ -876,14 +881,18 @@
   text-decoration: underline;
 }
 
+.setup-panel,
+.galaxy-sync-dialog {
+  --setup-field-size: .94rem;
+  --setup-border: #d5d4ec;
+  --setup-surface: #fbfaff;
+}
+
 .setup-panel {
   --setup-gap: 16px;
   --setup-field-height: 44px;
-  --setup-field-size: .94rem;
   --setup-small-text: .8125rem;
-  --setup-border: #d5d4ec;
   --setup-divider: #e5e0f0;
-  --setup-surface: #fbfaff;
   --setup-hover: #f3f0fa;
   --setup-selection: #ece3fa;
   width: min(100%, 840px);
@@ -1684,6 +1693,11 @@
 .personal-word-form p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.galaxy-sync-form details > p {
+  margin-top: 6px;
+  color: var(--muted);
 }
 
 .personal-word-name {

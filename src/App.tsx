@@ -10,6 +10,7 @@ import { changeWordStatus, chooseAnswer, finish, reveal, start, stepAfterCorrect
 import type { Attempt, Mode } from './study'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
+import EnglishGalaxySyncDialog from './EnglishGalaxySyncDialog'
 import { readWordLimit, saveWordLimit } from './wordLimit'
 import './App.css'
 
@@ -140,6 +141,10 @@ export default function App() {
   const [deletedWordNotice, setDeletedWordNotice] = useState<{ english: string } | null>(null)
   const [randomAdded, setRandomAdded] = useState<number | null>(null)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
+  const [galaxySyncOpen, setGalaxySyncOpen] = useState(false)
+  const [catalogRevision, setCatalogRevision] = useState(0)
+  const refreshCatalog = useCallback(() => setCatalogRevision((revision) => revision + 1), [])
+  const accountButton = useRef<HTMLElement>(null)
   const preparing = preparation !== null || attempt?.phase === 'preparing'
   const lock = useRef(false)
   const plan = useRef<Plan | null>(null)
@@ -216,7 +221,10 @@ export default function App() {
     }
   }, [])
 
-  const sessionExpired = useCallback(() => setNeedsLogin(true), [])
+  const sessionExpired = useCallback(() => {
+    setGalaxySyncOpen(false)
+    setNeedsLogin(true)
+  }, [])
 
   const run = useCallback(async (task: () => Promise<void>) => {
     if (lock.current) return
@@ -309,6 +317,7 @@ export default function App() {
       setAttempt(null)
       setPreparation(null)
       setRandomAdded(null)
+      setGalaxySyncOpen(false)
       setWordLimitInput('')
       plan.current = null
     })
@@ -430,10 +439,16 @@ export default function App() {
                 </div>
               )}
               <details className="account">
-                <summary aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
+                <summary ref={accountButton} aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
                 <div className="account-panel">
                   <strong>{user.name}</strong>
                   <span>{user.email}</span>
+                  {user.can_sync_english_galaxy && (
+                    <button type="button" className="text-button account-sync-button" disabled={!online || busy} onClick={(event) => {
+                      event.currentTarget.closest('details')?.removeAttribute('open')
+                      setGalaxySyncOpen(true)
+                    }}>Обновить словарь English Galaxy</button>
+                  )}
                   <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
                 </div>
               </details>
@@ -441,6 +456,13 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {user?.can_sync_english_galaxy && !needsLogin && galaxySyncOpen && (
+        <EnglishGalaxySyncDialog online={online} onUpdated={refreshCatalog} onSessionExpired={sessionExpired} onClose={() => {
+          setGalaxySyncOpen(false)
+          accountButton.current?.focus()
+        }} />
+      )}
 
       <div className="app-toast-slot" role="status">
         {deletedWordNotice && (
@@ -475,6 +497,7 @@ export default function App() {
           ) : !attempt ? (
             <StudySetup
               online={online}
+              catalogRevision={catalogRevision}
               wordLimitInput={wordLimitInput}
               onWordLimitChange={(input) => {
                 setWordLimitInput(input)
