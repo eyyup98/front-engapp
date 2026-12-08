@@ -1,10 +1,11 @@
-import type { Mode, StudyPacket, StudySummary, Word } from './study'
+import type { StudyPacket, StudySettings, StudySummary, Word } from './study'
 
 export interface User {
   id: number
   name: string
   email: string
   can_sync_english_galaxy?: boolean
+  study_settings?: StudySettings
 }
 
 export type GalaxySyncStatus =
@@ -161,8 +162,12 @@ export const relearnWord = (wordId: number) => (
   post<StudyTotals & { word_id: number; status: 'learning' }>(`/study-words/${wordId}/relearn`, '{}')
 )
 
-export const preparePacket = (mode: Mode, wordLimit?: number) => (
-  post<StudyPacket>('/study-sessions', JSON.stringify({ mode, word_limit: wordLimit }))
+export const saveStudySettings = (settings: StudySettings) => (
+  write<{ study_settings: StudySettings }>('PATCH', '/study-settings', JSON.stringify(settings))
+)
+
+export const preparePacket = (wordLimit?: number) => (
+  post<StudyPacket>('/study-sessions', JSON.stringify({ word_limit: wordLimit }))
 )
 
 export function sendCompletion(id: string, body: string) {

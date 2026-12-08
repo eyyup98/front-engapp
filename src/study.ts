@@ -1,4 +1,15 @@
-export type Mode = 'mixed' | 'ru' | 'en'
+export const studyMethods = ['ru_card', 'en_card', 'listening', 'spelling'] as const
+export type StudyMethod = (typeof studyMethods)[number]
+export type Accent = 'en-GB' | 'en-US'
+
+export interface StudySettings {
+  methods: StudyMethod[]
+  accent: Accent
+}
+
+export const defaultStudySettings: StudySettings = { methods: ['ru_card', 'en_card'], accent: 'en-GB' }
+
+type Mode = 'mixed' | 'ru' | 'en' | 'methods'
 export type Direction = 'en_ru' | 'ru_en'
 export type WordAction = 'learned' | 'relearn'
 
@@ -22,11 +33,18 @@ export interface Word {
 export interface Card {
   id: number
   kind: 'learning' | 'review'
+  method?: StudyMethod
   direction: Direction
   word: Word
   prompt: string
   options: { id: number; text: string }[]
   answer_id: number
+  spelling?: SpellingPrompt
+}
+
+export interface SpellingPrompt {
+  slots: (string | null)[]
+  tiles: { id: number; text: string }[]
 }
 
 export interface StudyPacket {
@@ -34,14 +52,18 @@ export interface StudyPacket {
   mode: Mode
   prepared_at: string
   cards: Card[]
+  accent?: Accent
 }
+
+type Answer = { option_id: number; at: string } | { tile_ids: number[]; at: string }
 
 export interface Presentation {
   card_id: number
   shown_at: string
   revealed_at?: string
-  answer?: { option_id: number; at: string }
+  answer?: Answer
   confirmed_at?: string
+  corrected_tiles?: number[]
   action?: { type: WordAction; at: string }
 }
 
@@ -61,6 +83,8 @@ export interface Attempt {
   index: number
   history: Presentation[]
   skippedWordIds: number[]
+  spellingSlots?: (number | null)[]
+  accent?: string
   completion?: { body: string; summary?: StudySummary | null }
 }
 
@@ -70,6 +94,7 @@ function showCard(attempt: Attempt, index: number, at: string): Attempt {
     ...attempt,
     index,
     phase: 'active',
+    spellingSlots: undefined,
     history: [...attempt.history, { card_id: id, shown_at: at }],
   }
 }
@@ -94,7 +119,7 @@ function advance(attempt: Attempt, at: string): Attempt {
 
   for (let index = attempt.index + 1; index < cards.length; index++) {
     const card = cards[index]
-    if (card.kind !== 'learning' || !skipped.has(card.word.id)) return showCard(attempt, index, at)
+    if (!skipped.has(card.word.id)) return showCard(attempt, index, at)
   }
 
   return finish(attempt, 'completed')
@@ -114,17 +139,72 @@ export function chooseAnswer(attempt: Attempt, optionId: number): Attempt {
 
   const at = new Date().toISOString()
   if (!presentation.answer) return editPresentation(attempt, { answer: { option_id: optionId, at } })
-  if (presentation.answer.option_id !== card.answer_id && optionId === card.answer_id) {
+  if (selectedOption(presentation) !== card.answer_id && optionId === card.answer_id) {
     return advance(editPresentation(attempt, { confirmed_at: at }), at)
   }
   return attempt
 }
 
+export function selectedOption(presentation?: Presentation): number | undefined {
+  const answer = presentation?.answer
+  return answer && 'option_id' in answer ? answer.option_id : undefined
+}
+
 export function stepAfterCorrect(attempt: Attempt): Attempt {
   if (attempt.phase !== 'active') return attempt
   const card = attempt.packet.cards[attempt.index]
-  if (attempt.history.at(-1)?.answer?.option_id !== card.answer_id) return attempt
+  if (selectedOption(attempt.history.at(-1)) !== card.answer_id) return attempt
   return advance(attempt, new Date().toISOString())
+}
+
+export function spellingSelection(prompt: SpellingPrompt, placed?: (number | null)[]): (number | null)[] {
+  return placed ?? Array.from({ length: prompt.tiles.length }, () => null)
+}
+
+export function spellingText(prompt: SpellingPrompt, placed: (number | null)[]): string | null {
+  if (placed.length !== prompt.tiles.length || !placed.every((id) => id !== null)) return null
+  const letters = new Map(prompt.tiles.map(({ id, text }) => [id, text]))
+  let index = 0
+  let text = ''
+  for (const slot of prompt.slots) {
+    const character = slot ?? letters.get(placed[index++])
+    if (character === undefined) return null
+    text += character
+  }
+  return text
+}
+
+export function moveSpellingTile(attempt: Attempt, tileId: number): Attempt {
+  const card = attempt.packet.cards[attempt.index]
+  const prompt = card.spelling
+  const presentation = attempt.history.at(-1)
+  if (attempt.phase !== 'active' || !prompt || !presentation || !prompt.tiles.some(({ id }) => id === tileId)) return attempt
+
+  const placed = spellingSelection(prompt, attempt.spellingSlots)
+  if (spellingText(prompt, placed) === card.word.english) return attempt
+  const occupied = placed.indexOf(tileId)
+  const position = occupied >= 0 ? occupied : placed.indexOf(null)
+  if (position === -1) return attempt
+
+  const next = [...placed]
+  next[position] = occupied >= 0 ? null : tileId
+  const updated = { ...attempt, spellingSlots: next }
+  if (presentation.answer || next.includes(null)) return updated
+
+  return editPresentation(updated, { answer: { tile_ids: next.filter((id) => id !== null), at: new Date().toISOString() } })
+}
+
+export function confirmSpelling(attempt: Attempt): Attempt {
+  const card = attempt.packet.cards[attempt.index]
+  const placed = attempt.spellingSlots
+  const answer = attempt.history.at(-1)?.answer
+  if (attempt.phase !== 'active' || !card.spelling || !placed || !answer || !('tile_ids' in answer)
+    || spellingText(card.spelling, placed) !== card.word.english) return attempt
+
+  const at = new Date().toISOString()
+  const next = spellingText(card.spelling, answer.tile_ids) === card.word.english ? attempt
+    : editPresentation(attempt, { confirmed_at: at, corrected_tiles: placed.filter((id) => id !== null) })
+  return advance(next, at)
 }
 
 export function reveal(attempt: Attempt): Attempt {
@@ -149,7 +229,7 @@ export function changeWordStatus(attempt: Attempt, type: WordAction): Attempt {
 export function cardTotal(attempt: Attempt): number {
   const skipped = new Set(attempt.skippedWordIds)
   const remaining = attempt.packet.cards.slice(attempt.index + 1)
-  return attempt.history.length + remaining.filter((card) => card.kind === 'review' || !skipped.has(card.word.id)).length
+  return attempt.history.length + remaining.filter((card) => !skipped.has(card.word.id)).length
 }
 
 export function summarize(attempt: Attempt): Counts {
@@ -159,7 +239,10 @@ export function summarize(attempt: Attempt): Counts {
     counts.shown++
     if (action) counts[action.type === 'learned' ? 'learned' : 'relearning']++
     if (!answer) continue
-    if (answer.option_id !== cards.get(card_id)?.answer_id) counts.incorrect++
+    const card = cards.get(card_id)
+    const correct = 'option_id' in answer ? answer.option_id === card?.answer_id
+      : card?.spelling && spellingText(card.spelling, answer.tile_ids) === card.word.english
+    if (!correct) counts.incorrect++
     else if (revealed_at && revealed_at <= answer.at) counts.hinted++
     else counts.correct++
   }

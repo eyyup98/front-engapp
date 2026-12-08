@@ -1,102 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { readRecording } from './offline'
-import { cardTotal } from './study'
-import type { Attempt, Recording, Word, WordAction } from './study'
-
-const accents: Record<string, { label: string; name: string }> = {
-  'en-GB': { label: 'UK', name: 'британское произношение' },
-  'en-US': { label: 'US', name: 'американское произношение' },
-  unknown: { label: 'Аудио', name: 'произношение' },
-}
-
-interface LocalRecording {
-  variant: string
-  label: string
-  name: string
-  src: string
-  credit: Recording
-}
-
-function Pronunciation({ word }: { word: Word }) {
-  const [recordings, setRecordings] = useState<LocalRecording[]>([])
-  const [preferred, setPreferred] = useState('en-GB')
-  const [playbackError, setPlaybackError] = useState(false)
-  const audio = useRef<HTMLAudioElement>(null)
-
-  useEffect(() => {
-    let active = true
-    const localUrls: string[] = []
-    const entries = Object.entries(word.audio ?? {}).sort(([first], [second]) => first.localeCompare(second, 'en', { numeric: true }))
-    void Promise.all(entries.map(async ([variant, credit]) => {
-      const blob = await readRecording(credit.url).catch(() => undefined)
-      if (!active || !blob) return null
-      const src = URL.createObjectURL(blob)
-      localUrls.push(src)
-      const [prefix, number] = variant.split(/-(?=\d)/, 2)
-      const { name, label } = accents[prefix] ?? accents.unknown
-      return { variant, label: number ? `${label} ${number}` : label, name, src, credit }
-    })).then((tracks) => {
-      if (active) setRecordings(tracks.filter((track) => track !== null))
-    })
-    return () => {
-      active = false
-      localUrls.forEach((url) => URL.revokeObjectURL(url))
-    }
-  }, [word.audio])
-
-  const track = recordings.find((item) => item.variant === preferred) ?? recordings[0]
-  if (!track) return null
-
-  function play(recording: LocalRecording) {
-    const player = audio.current
-    if (!player) return
-    setPlaybackError(false)
-    if (player.getAttribute('src') === recording.src) player.currentTime = 0
-    else player.src = recording.src
-    void player.play().catch(() => setPlaybackError(true))
-  }
-
-  return (
-    <div className="pronunciation">
-      <div className="audio-controls">
-        <button
-          className="speaker-button"
-          type="button"
-          aria-label={`Воспроизвести ${track.name}`}
-          onClick={() => play(track)}
-        >
-          <span className="speaker-icon" aria-hidden="true" />
-        </button>
-        {recordings.length > 1 && (
-          <div className="accent-selector" role="group" aria-label="Выбрать английское произношение">
-            {recordings.map(({ variant, label }) => (
-              <button key={variant} type="button" aria-pressed={variant === track.variant} onClick={() => setPreferred(variant)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        <details className="audio-credit">
-          <summary aria-label="Источник аудиозаписи">i</summary>
-          <div className="audio-credit-body">
-            <a href={track.credit.source} target="_blank" rel="noreferrer">{track.credit.attribution || 'Источник'}</a>
-            {track.credit.license && (track.credit.license_url ? (
-              <> · <a href={track.credit.license_url} target="_blank" rel="noreferrer">{track.credit.license}</a></>
-            ) : ` · ${track.credit.license}`)}
-          </div>
-        </details>
-      </div>
-      <audio ref={audio} preload="none" />
-      {playbackError && <p className="audio-error" role="status">Не удалось воспроизвести запись.</p>}
-    </div>
-  )
-}
+import { useLayoutEffect, useRef } from 'react'
+import Pronunciation from './Pronunciation'
+import { SpellingAnswer, SpellingTiles } from './SpellingBoard'
+import { cardTotal, selectedOption, spellingSelection, spellingText } from './study'
+import type { Attempt, WordAction } from './study'
 
 interface Props {
   attempt: Attempt
   busy: boolean
   learnedFeedbackRevision: number | null
   onAnswer: (id: number) => void
+  onSpellingTile: (id: number) => void
+  onSpellingConfirmed: () => void
+  onAccent: (accent: string) => void
   onReveal: () => void
   onStatus: (type: WordAction) => void
   onPause: () => void
@@ -138,18 +53,23 @@ function fitPrompt(heading: HTMLHeadingElement, width: number) {
   }
 }
 
-export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onReveal, onStatus, onPause }: Props) {
+export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onSpellingTile, onSpellingConfirmed, onAccent, onReveal, onStatus, onPause }: Props) {
   const card = attempt.packet.cards[attempt.index]
   const prompt = useRef<HTMLHeadingElement>(null)
   const displayedCard = useRef(card)
   const presentation = attempt.history.at(-1)
   const previousPresentation = attempt.history.at(-2)
   const revealed = Boolean(presentation?.revealed_at)
-  const firstAnswer = presentation?.answer?.option_id
-  const correct = firstAnswer === card.answer_id
-  const wrong = firstAnswer !== undefined && !correct
+  const firstAnswer = selectedOption(presentation)
+  const listening = card.method === 'listening'
+  const spelling = card.spelling
+  const placed = spelling ? spellingSelection(spelling, attempt.spellingSlots) : []
+  const assembled = spelling ? spellingText(spelling, placed) : null
+  const correct = spelling ? assembled === card.word.english : firstAnswer === card.answer_id
+  const wrong = spelling ? assembled !== null && !correct : firstAnswer !== undefined && !correct
   const englishPrompt = card.direction === 'en_ru'
   const action = card.kind === 'learning' ? 'learned' : 'relearn'
+  const preferred = attempt.accent ?? attempt.packet.accent ?? 'en-GB'
 
   useLayoutEffect(() => {
     const heading = prompt.current
@@ -180,7 +100,10 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
     displayedCard.current = card
     if (previous.id === card.id || previousPresentation?.card_id !== previous.id) return
 
-    const answered = previousPresentation.confirmed_at || previousPresentation.answer?.option_id === previous.answer_id
+    const answer = previousPresentation.answer
+    const spelled = previous.spelling && answer && 'tile_ids' in answer
+      && spellingText(previous.spelling, answer.tile_ids) === previous.word.english
+    const answered = previousPresentation.confirmed_at || selectedOption(previousPresentation) === previous.answer_id || spelled
     const learned = previousPresentation.action?.type === 'learned'
     if ((!answered && !learned) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
@@ -189,33 +112,44 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
   }, [card, previousPresentation])
 
   return (
-    <section className="study-screen" aria-label="Текущий подход">
+    <section className="study-screen" aria-label="Текущий подход" data-study-method={card.method}>
       <div className="study-row">
         <button
           type="button"
           className={`side-action ${action === 'learned' ? 'learned-action' : 'review-action'}`}
-          disabled={busy || firstAnswer !== undefined}
+          disabled={busy || presentation?.answer !== undefined}
           onClick={() => onStatus(action)}
         >
           <span aria-hidden="true">{action === 'learned' ? '✓' : '↻'}</span>
           {action === 'learned' ? 'Выучил слово' : 'Учить заново'}
         </button>
-        <article className="flashcard" aria-label={card.kind === 'review' ? 'Повторение' : 'Карточка'}>
-          {card.kind === 'review' && <span className="review-label">Повторение</span>}
-          <h1
-            ref={prompt}
-            className="card-prompt"
-            lang={englishPrompt ? 'en' : 'ru'}
-            data-phrase={/\S\s+\S/.test(card.prompt)}
-            data-answer-correct={correct || undefined}
-          >
-            {card.prompt}
-          </h1>
-          {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
-          {(englishPrompt || revealed) && (
+        <article className={listening ? 'flashcard flashcard-listening' : 'flashcard'}
+          aria-label={listening ? 'Аудирование' : spelling ? 'Составление слова' : card.kind === 'review' ? 'Повторение' : 'Карточка'}>
+          {listening ? (
+            <Pronunciation key={card.id} word={card.word} preferred={preferred} onAccent={onAccent} autoPlay />
+          ) : (
             <>
-              {card.word.ipa && <p className="card-ipa" lang="en">{card.word.ipa}</p>}
-              <Pronunciation key={card.id} word={card.word} />
+              {card.kind === 'review' && <span className="review-label">Повторение</span>}
+              <h1
+                ref={prompt}
+                className="card-prompt"
+                lang={englishPrompt ? 'en' : 'ru'}
+                data-phrase={/\S\s+\S/.test(card.prompt)}
+                data-answer-correct={(!spelling && correct) || undefined}
+              >
+                {card.prompt}
+              </h1>
+              {spelling && (
+                <SpellingAnswer prompt={spelling} placed={placed} text={assembled} correct={correct}
+                  busy={busy} onTile={onSpellingTile} onConfirm={onSpellingConfirmed} />
+              )}
+              {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
+              {(englishPrompt || revealed) && (
+                <>
+                  {card.word.ipa && <p className="card-ipa" lang="en">{card.word.ipa}</p>}
+                  <Pronunciation key={card.id} word={card.word} preferred={preferred} onAccent={onAccent} />
+                </>
+              )}
             </>
           )}
           {learnedFeedbackRevision !== null && (
@@ -230,32 +164,36 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
         </button>
       </div>
 
-      <div className="choices" role="group" aria-label="Варианты ответа" lang={englishPrompt ? 'ru' : 'en'}>
-        {card.options.map((option) => {
-          const rightOption = option.id === card.answer_id
-          const state = rightOption && correct ? 'correct'
-            : rightOption && (revealed || wrong) ? 'hint'
-              : wrong && option.id === firstAnswer ? 'wrong' : 'idle'
-          return (
-            <button
-              key={option.id}
-              className={`choice choice-${state}`}
-              type="button"
-              disabled={busy || correct || (wrong && !rightOption)}
-              onClick={() => onAnswer(option.id)}
-            >
-              {option.text}
-            </button>
-          )
-        })}
-      </div>
+      {spelling ? (
+        <SpellingTiles prompt={spelling} placed={placed} busy={busy} onTile={onSpellingTile} />
+      ) : (
+        <div className="choices" role="group" aria-label="Варианты ответа" lang={englishPrompt ? 'ru' : 'en'}>
+          {card.options.map((option) => {
+            const rightOption = option.id === card.answer_id
+            const state = rightOption && correct ? 'correct'
+              : rightOption && (revealed || wrong) ? 'hint'
+                : wrong && option.id === firstAnswer ? 'wrong' : 'idle'
+            return (
+              <button
+                key={option.id}
+                className={`choice choice-${state}`}
+                type="button"
+                disabled={busy || correct || (wrong && !rightOption)}
+                onClick={() => onAnswer(option.id)}
+              >
+                {option.text}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       <p className="sr-only" role="status">
-        {correct ? 'Верно.' : wrong ? 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
+        {correct ? 'Верно.' : wrong ? spelling ? 'Неверно. Верните буквы и попробуйте ещё раз.' : 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
       </p>
       <p className="sr-only" role="status">{learnedFeedbackRevision !== null ? 'Слово выучено.' : ''}</p>
       <footer className="study-footer">
-        <span>Карточка {attempt.history.length} из {cardTotal(attempt)}</span>
+        <span>Задание {attempt.history.length} из {cardTotal(attempt)}</span>
         <button type="button" className="pause-button" disabled={busy} onClick={onPause}>
           <span className="pause-icon" aria-hidden="true" />
           Приостановить

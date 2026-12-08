@@ -5,6 +5,8 @@ import CatalogSelect from './CatalogSelect'
 import PersonalWordDialog from './PersonalWordDialog'
 import type { PersonalWordAction } from './PersonalWordDialog'
 import PersonalWordMenu from './PersonalWordMenu'
+import StudySettingsDialog from './StudySettingsDialog'
+import type { StudySettings } from './study'
 import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
@@ -43,6 +45,8 @@ function formatWordCount(count: number, forms: { one: string; few: string; many:
 interface Props {
   online: boolean
   catalogRevision: number
+  studySettings: StudySettings
+  onStudySettingsSaved: (settings: StudySettings) => void
   wordLimitInput: string
   onWordLimitChange: (input: string) => void
   onPrepare: (selection: WordSelection) => void
@@ -50,7 +54,7 @@ interface Props {
   onPersonalWordDeleted: (english: string) => void
 }
 
-export default function StudySetup({ online, catalogRevision, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
+export default function StudySetup({ online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState('0')
@@ -67,6 +71,7 @@ export default function StudySetup({ online, catalogRevision, wordLimitInput, on
   const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
   const [relearnError, setRelearnError] = useState('')
   const [personalAction, setPersonalAction] = useState<PersonalWordAction | null>(null)
+  const [studySettingsOpen, setStudySettingsOpen] = useState(false)
   const [personalNotice, setPersonalNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
   const levelProgress = useRef<HTMLDetailsElement>(null)
@@ -190,8 +195,9 @@ export default function StudySetup({ online, catalogRevision, wordLimitInput, on
   }
 
   const amount = method === 'manual' ? selected.size : Number(count)
+  const hasStudyMethod = studySettings.methods.length > 0
   const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
-  const canPrepare = online && relearningWordId === null && totals !== null && wordLimitValid
+  const canPrepare = online && hasStudyMethod && relearningWordId === null && totals !== null && wordLimitValid
     && Number.isSafeInteger(amount) && amount >= 0 && (amount > 0 || totals.active_count > 0)
   const studyPoolCount = (totals?.active_count ?? 0) + selected.size
   const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
@@ -246,6 +252,13 @@ export default function StudySetup({ online, catalogRevision, wordLimitInput, on
           >
             <span aria-hidden="true">+</span> Добавить своё
           </button>
+          <button type="button" className="secondary-button study-settings-button" aria-haspopup="dialog" disabled={!online}
+            onClick={() => {
+              closeLevelProgress()
+              setStudySettingsOpen(true)
+            }}>
+            Настройки обучения
+          </button>
         </div>
         {totals && (
           <dl className="setup-totals" aria-live="polite">
@@ -254,7 +267,13 @@ export default function StudySetup({ online, catalogRevision, wordLimitInput, on
           </dl>
         )}
       </header>
+      {!hasStudyMethod && <p className="personal-word-notice" role="status">Включите хотя бы один способ в настройках обучения.</p>}
       <p className="personal-word-notice" role="status">{personalNotice}</p>
+
+      {studySettingsOpen && (
+        <StudySettingsDialog settings={studySettings} online={online} onSaved={onStudySettingsSaved}
+          onClose={() => setStudySettingsOpen(false)} onSessionExpired={onSessionExpired} />
+      )}
 
       {online ? (
         <>

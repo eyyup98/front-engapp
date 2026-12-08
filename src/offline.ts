@@ -169,3 +169,14 @@ export async function cacheRecordings(cards: Card[], onProgress: (done: number, 
   }
   return counts
 }
+
+export async function missingListeningAudio(cards: Card[]): Promise<string[]> {
+  const words = new Map(cards.filter(({ method }) => method === 'listening').map(({ word }) => [word.id, word]))
+  const missing = await Promise.all([...words.values()].map(async (word) => {
+    for (const { url } of Object.values(word.audio ?? {})) {
+      if ((await readRecording(url))?.size) return null
+    }
+    return word.english
+  }))
+  return missing.filter((word) => word !== null)
+}

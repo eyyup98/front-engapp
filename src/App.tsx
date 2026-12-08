@@ -3,23 +3,19 @@ import type { FormEvent } from 'react'
 import { ApiError, addRandomWords, addWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
 import type { User, WordSelection } from './api'
 import {
-  AttemptChanged, cacheApplication, cacheRecordings, readAttempt, readIdentity, registerStudyWorker,
+  AttemptChanged, cacheApplication, cacheRecordings, missingListeningAudio, readAttempt, readIdentity, registerStudyWorker,
   removeAttempt, saveAttempt, writeIdentity,
 } from './offline'
-import { changeWordStatus, chooseAnswer, finish, reveal, start, stepAfterCorrect, summarize } from './study'
-import type { Attempt, Mode } from './study'
+import { changeWordStatus, chooseAnswer, confirmSpelling, defaultStudySettings, finish, moveSpellingTile, reveal, selectedOption, start, stepAfterCorrect, summarize } from './study'
+import type { Attempt, StudySettings } from './study'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
 import EnglishGalaxySyncDialog from './EnglishGalaxySyncDialog'
 import { readWordLimit, saveWordLimit } from './wordLimit'
 import './App.css'
 
-const modeLabels: Record<Mode, string> = { mixed: 'Ru/Eng', ru: 'Ru', en: 'Eng' }
-const modes = Object.keys(modeLabels) as Mode[]
-
 interface Plan {
   selection: WordSelection
-  mode: Mode
   requestId?: string
   added?: boolean
 }
@@ -129,7 +125,6 @@ function CompletionStatus({ busy, online, confirmed, syncError, onRetry }: Compl
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
-  const [mode, setMode] = useState<Mode>('mixed')
   const [wordLimitInput, setWordLimitInput] = useState(readWordLimit)
   const [booting, setBooting] = useState(true)
   const [needsLogin, setNeedsLogin] = useState(false)
@@ -194,7 +189,6 @@ export default function App() {
       if (controller.signal.aborted) return
       setUser(identity)
       setAttempt(saved ?? null)
-      if (saved) setMode(saved.packet.mode)
       setNeedsLogin(expired)
     }
 
@@ -251,14 +245,13 @@ export default function App() {
 
   const openSetup = useCallback(async (previous: Attempt) => {
     await removeAttempt(previous)
-    setMode(previous.packet.mode)
     setAttempt(null)
   }, [])
 
   useEffect(() => {
     if (busy || needsLogin || attempt?.phase !== 'active') return
     const current = attempt.packet.cards[attempt.index]
-    if (attempt.history.at(-1)?.answer?.option_id !== current.answer_id) return
+    if (selectedOption(attempt.history.at(-1)) !== current.answer_id) return
     const timer = window.setTimeout(() => {
       void run(async () => { await persist(attempt, stepAfterCorrect(attempt)) })
     }, 420)
@@ -299,7 +292,6 @@ export default function App() {
         }
         setUser(identity)
         setAttempt(saved ?? null)
-        if (saved) setMode(saved.packet.mode)
         setNeedsLogin(false)
         setSyncError('')
       } catch (failure) {
@@ -326,7 +318,8 @@ export default function App() {
   function prepare(selection?: WordSelection, useSavedAudio = false) {
     if (!user || lock.current) return
     if (selection) {
-      plan.current = { selection, mode }
+      if (!(user.study_settings ?? defaultStudySettings).methods.length) return
+      plan.current = { selection }
       setRandomAdded(null)
     }
     setPreparation({ message: 'Запрашиваем карточки…' })
@@ -352,7 +345,7 @@ export default function App() {
           }
           currentPlan.added = true
         }
-        const packet = await preparePacket(currentPlan.mode, words.wordLimit)
+        const packet = await preparePacket(words.wordLimit)
         if (packet.cards.length === 0) throw new Error('Сервер вернул пустой набор карточек.')
         draft = await persist(null, {
           userId: user.id,
@@ -365,20 +358,26 @@ export default function App() {
         })
       }
 
+      let audio: Awaited<ReturnType<typeof cacheRecordings>> | null = null
       if (!useSavedAudio) {
         setPreparation({ message: 'Сохраняем файлы приложения…' })
         await cacheApplication()
-        const audio = await cacheRecordings(draft.packet.cards, (done, total) => {
+        audio = await cacheRecordings(draft.packet.cards, (done, total) => {
           if (total) setPreparation({ message: 'Загружаем озвучку ' + done + ' из ' + total + '…' })
         })
-        if (audio.failed > 0) {
-          const total = audio.saved + audio.failed + audio.unavailable
-          setPreparation({
-            message: 'Загружено ' + audio.saved + ' из ' + total + ' записей. Повторите загрузку или начните с доступной озвучкой.',
-            hasPartialAudio: true,
-          })
-          return
-        }
+      }
+      const missing = await missingListeningAudio(draft.packet.cards)
+      if (missing.length) {
+        setPreparation({ message: `Не удалось загрузить озвучку для аудирования. Слова без записи — ${missing.join(', ')}.` })
+        return
+      }
+      if (audio && audio.failed > 0) {
+        const total = audio.saved + audio.failed + audio.unavailable
+        setPreparation({
+          message: 'Загружено ' + audio.saved + ' из ' + total + ' записей. Повторите загрузку или начните с доступной озвучкой.',
+          hasPartialAudio: true,
+        })
+        return
       }
 
       await persist(draft, start(draft))
@@ -408,6 +407,13 @@ export default function App() {
     })
   }
 
+  function updateStudySettings(settings: StudySettings) {
+    if (!user) return
+    const identity = { ...user, study_settings: settings }
+    setUser(identity)
+    void writeIdentity(identity).catch(() => undefined)
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -418,41 +424,20 @@ export default function App() {
         <div className="header-controls">
           {!online && <span className="offline-indicator"><span aria-hidden="true" />Офлайн</span>}
           {!booting && user && !needsLogin && (
-            <>
-              {attempt ? (
-                <span className="mode-badge">
-                  <span className="sr-only">Режим тренировки </span>{modeLabels[attempt.packet.mode]}
-                </span>
-              ) : !preparing && (
-                <div className="segmented mode-control" role="group" aria-label="Режим тренировки">
-                  {modes.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={mode === value}
-                      disabled={busy}
-                      onClick={() => setMode(value)}
-                    >
-                      {modeLabels[value]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <details className="account">
-                <summary ref={accountButton} aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
-                <div className="account-panel">
-                  <strong>{user.name}</strong>
-                  <span>{user.email}</span>
-                  {user.can_sync_english_galaxy && (
-                    <button type="button" className="text-button account-sync-button" disabled={!online || busy} onClick={(event) => {
-                      event.currentTarget.closest('details')?.removeAttribute('open')
-                      setGalaxySyncOpen(true)
-                    }}>Обновить словарь English Galaxy</button>
-                  )}
-                  <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
-                </div>
-              </details>
-            </>
+            <details className="account">
+              <summary ref={accountButton} aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
+              <div className="account-panel">
+                <strong>{user.name}</strong>
+                <span>{user.email}</span>
+                {user.can_sync_english_galaxy && (
+                  <button type="button" className="text-button account-sync-button" disabled={!online || busy} onClick={(event) => {
+                    event.currentTarget.closest('details')?.removeAttribute('open')
+                    setGalaxySyncOpen(true)
+                  }}>Обновить словарь English Galaxy</button>
+                )}
+                <button type="button" className="text-button" disabled={!online || busy} onClick={signOut}>Выйти</button>
+              </div>
+            </details>
           )}
         </div>
       </header>
@@ -498,6 +483,8 @@ export default function App() {
             <StudySetup
               online={online}
               catalogRevision={catalogRevision}
+              studySettings={user.study_settings ?? defaultStudySettings}
+              onStudySettingsSaved={updateStudySettings}
               wordLimitInput={wordLimitInput}
               onWordLimitChange={(input) => {
                 setWordLimitInput(input)
@@ -513,6 +500,9 @@ export default function App() {
               busy={busy}
               learnedFeedbackRevision={learnedFeedback?.packetId === attempt.packet.id ? learnedFeedback.revision : null}
               onAnswer={(id) => update((previous) => chooseAnswer(previous, id))}
+              onSpellingTile={(id) => update((previous) => moveSpellingTile(previous, id))}
+              onSpellingConfirmed={() => update(confirmSpelling)}
+              onAccent={(accent) => update((previous) => ({ ...previous, accent }))}
               onReveal={() => update(reveal)}
               onStatus={(type) => update((previous) => changeWordStatus(previous, type), type === 'learned')}
               onPause={() => update((previous) => ({ ...previous, phase: 'paused' }))}
