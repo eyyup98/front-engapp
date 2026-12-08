@@ -12,6 +12,7 @@ import useAnchoredPopover from './useAnchoredPopover'
 import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
+const randomWordCountKey = 'engapp:random-word-count'
 const personalSectionLabel = 'Мои слова'
 const sectionOptions = [
   { value: 'all', label: 'Все слова' },
@@ -44,6 +45,19 @@ function formatWordCount(count: number, forms: { one: string; few: string; many:
   return `${count.toLocaleString('ru-RU')} ${forms[form === 'one' || form === 'few' ? form : 'many']}`
 }
 
+function isValidWordCount(count: number) {
+  return Number.isSafeInteger(count) && count >= 0
+}
+
+function readRandomWordCount() {
+  try {
+    const count = Number(localStorage.getItem(randomWordCountKey) ?? '0')
+    return isValidWordCount(count) ? String(count) : '0'
+  } catch {
+    return '0'
+  }
+}
+
 interface Props {
   online: boolean
   catalogRevision: number
@@ -59,7 +73,7 @@ interface Props {
 export default function StudySetup({ online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
-  const [count, setCount] = useState('0')
+  const [count, setCount] = useState(readRandomWordCount)
   const [randomSection, setRandomSection] = useState<CatalogSection>('all')
   const [search, setSearch] = useState('')
   const [section, setSection] = useState<CatalogSection>('all')
@@ -203,11 +217,24 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     }
   }
 
+  function changeRandomWordCount(input: HTMLInputElement) {
+    setCount(input.value)
+    const value = Number(input.value)
+    if (input.validity.badInput || !isValidWordCount(value)) return
+
+    try {
+      if (input.value === '') localStorage.removeItem(randomWordCountKey)
+      else localStorage.setItem(randomWordCountKey, String(value))
+    } catch {
+      // Keep the current input usable when browser storage is unavailable.
+    }
+  }
+
   const amount = method === 'manual' ? selected.size : Number(count)
   const hasStudyMethod = studySettings.methods.length > 0
   const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
   const canPrepare = online && hasStudyMethod && relearningWordId === null && totals !== null && wordLimitValid
-    && Number.isSafeInteger(amount) && amount >= 0 && (amount > 0 || totals.active_count > 0)
+    && isValidWordCount(amount) && (amount > 0 || totals.active_count > 0)
   const studyPoolCount = (totals?.active_count ?? 0) + selected.size
   const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
   const levelCounts = totals?.level_counts ?? []
@@ -466,7 +493,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
               <div className="random-fields">
                 <label className="count-field">
                   <span>Сколько новых слов добавить</span>
-                  <input type="number" min="0" step="1" inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
+                  <input type="number" min="0" step="1" inputMode="numeric" value={count} onChange={(event) => changeRandomWordCount(event.currentTarget)} />
                 </label>
                 <CatalogSelect label="Раздел" value={randomSection} options={sectionOptions} onChange={setRandomSection} />
               </div>
