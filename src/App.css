@@ -1,4 +1,6 @@
 .app-shell {
+  --app-max-width: 1340px;
+  --app-inline-gutter: clamp(20px, 6vw, 104px);
   display: flex;
   position: relative;
   isolation: isolate;
@@ -42,7 +44,7 @@
 .app-header,
 .app-toast-slot,
 .app-main {
-  width: min(1340px, calc(100% - 2 * clamp(20px, 6vw, 104px)));
+  width: min(var(--app-max-width), calc(100% - 2 * var(--app-inline-gutter)));
   margin-inline: auto;
 }
 
@@ -56,6 +58,13 @@
 .app-header {
   justify-content: space-between;
   gap: 24px;
+}
+
+.app-shell:has(.setup-panel) .app-header {
+  /* Align to the viewport even when the report adds a page scrollbar. */
+  width: min(var(--app-max-width), calc(100vw - 2 * var(--app-inline-gutter)));
+  flex-shrink: 0;
+  margin-inline-start: max(var(--app-inline-gutter), calc((100vw - var(--app-max-width)) / 2));
 }
 
 .brand {
@@ -342,7 +351,7 @@
   text-align: center;
 }
 
-.flashcard:has(.learned-feedback)::before {
+.flashcard:has(.study-feedback)::before {
   position: absolute;
   inset: -1px;
   border: 1px solid #a1d6b3;
@@ -352,7 +361,7 @@
   content: "";
 }
 
-.learned-feedback {
+.study-feedback {
   display: inline-flex;
   position: absolute;
   z-index: 1;
@@ -374,7 +383,7 @@
   white-space: nowrap;
 }
 
-.learned-feedback > span {
+.study-feedback > span {
   display: grid;
   width: 22px;
   height: 22px;
@@ -384,8 +393,8 @@
   font-size: .95rem;
 }
 
-.learned-feedback::before,
-.learned-feedback::after {
+.study-feedback::before,
+.study-feedback::after {
   position: absolute;
   width: 10px;
   height: 10px;
@@ -393,13 +402,13 @@
   content: "";
 }
 
-.learned-feedback::before {
+.study-feedback::before {
   bottom: 3px;
   left: -16px;
   background: #5fa979;
 }
 
-.learned-feedback::after {
+.study-feedback::after {
   top: -2px;
   right: -17px;
   background: #b28a47;
@@ -741,10 +750,6 @@ span.spelling-slot {
   white-space: pre-wrap;
 }
 
-.spelling-complete:enabled:hover {
-  background: #bfe9cc;
-}
-
 @keyframes hint-pulse {
   0%, 100% { background-color: #d3f0dc; border-color: #96d4ab; }
   50% { background-color: #bfe9cc; border-color: #74be91; }
@@ -754,13 +759,13 @@ span.spelling-slot {
   to { opacity: .18; }
 }
 
-@keyframes learned-highlight {
+@keyframes study-highlight {
   0% { opacity: 0; }
   55% { opacity: 1; }
   100% { opacity: .72; }
 }
 
-@keyframes learned-feedback-in {
+@keyframes study-feedback-in {
   from { opacity: 0; scale: .88; }
   65% { opacity: 1; scale: 1.04; }
   to { scale: 1; }
@@ -805,12 +810,12 @@ span.spelling-slot {
     animation: card-prompt-fade-out .17s ease-in .225s forwards;
   }
 
-  .flashcard:has(.learned-feedback)::before {
-    animation: learned-highlight .4s ease-out both;
+  .flashcard:has(.study-feedback)::before {
+    animation: study-highlight .4s ease-out both;
   }
 
-  .learned-feedback {
-    animation: learned-feedback-in .26s ease-out both;
+  .study-feedback {
+    animation: study-feedback-in .26s ease-out both;
   }
 }
 
@@ -881,9 +886,19 @@ span.spelling-slot {
 }
 
 .primary-button {
-  background: linear-gradient(120deg, #7350f1, #5638d5);
+  background: linear-gradient(120deg, #8664fe66, #3e26b766) #6643e9;
   box-shadow: 0 5px 12px #573dd746;
   color: #fff;
+}
+
+.primary-button:enabled:hover {
+  background-color: #3a18b4;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .primary-button {
+    transition: background-color 170ms ease;
+  }
 }
 
 .secondary-button {
@@ -892,7 +907,7 @@ span.spelling-slot {
   color: var(--violet-ink);
 }
 
-:where(.primary-button, .secondary-button):not(:disabled):hover {
+:where(.secondary-button):not(:disabled):hover {
   filter: brightness(.97) saturate(1.12);
 }
 
@@ -932,7 +947,12 @@ span.spelling-slot {
   padding: clamp(20px, 2.7vw, 32px);
 }
 
-.setup-panel :is(.catalog-filters input, .catalog-select-trigger, .count-field input, .personal-word-form input) {
+.setup-panel :is(
+  .catalog-filters input,
+  .catalog-select-trigger,
+  .count-field input,
+  .personal-word-form input:where([type="text"], :not([type]))
+) {
   width: 100%;
   min-height: var(--setup-field-height);
   padding: 9px 12px;
@@ -1071,20 +1091,29 @@ span.spelling-slot {
   cursor: pointer;
 }
 
-.level-progress table {
+.level-progress-popover {
   position: absolute;
   z-index: 1;
   inset-block-start: calc(100% + 8px);
   inset-inline-start: 0;
   width: min(100%, 22rem);
+  max-height: var(--popover-space, 100svh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
   border: 1px solid #bcafe2;
   border-radius: 12px;
-  border-spacing: 0;
   background: #fff;
   box-shadow: 0 14px 32px #32225738, 0 2px 8px #32225721;
   color: var(--ink);
   font-size: var(--setup-small-text);
   font-variant-numeric: tabular-nums;
+}
+
+.level-progress table {
+  width: 100%;
+  border-spacing: 0;
 }
 
 .level-progress :is(th, td) {
@@ -1107,26 +1136,15 @@ span.spelling-slot {
   font-weight: 650;
 }
 
-.level-progress thead th:first-child {
-  border-start-start-radius: 11px;
-}
-
-.level-progress thead th:last-child {
-  border-start-end-radius: 11px;
+.level-progress tfoot {
+  position: sticky;
+  inset-block-end: 0;
 }
 
 .level-progress tfoot :is(th, td) {
   border-top: 1px solid var(--setup-border);
   background: var(--setup-hover);
   font-weight: 700;
-}
-
-.level-progress tfoot th {
-  border-end-start-radius: 11px;
-}
-
-.level-progress tfoot td:last-child {
-  border-end-end-radius: 11px;
 }
 
 .setup-body {
@@ -1255,7 +1273,7 @@ span.spelling-slot {
   z-index: 1;
   inset-block-start: calc(100% + 6px);
   inset-inline: 0;
-  max-height: min(20rem, 45svh);
+  max-height: min(20rem, var(--catalog-menu-height, 45svh), var(--popover-space, 100svh));
   overflow: auto;
   overscroll-behavior: contain;
   margin: 0;
@@ -1263,8 +1281,18 @@ span.spelling-slot {
   border: 1px solid var(--setup-border);
   border-radius: 12px;
   background: #fff;
+  color: var(--ink);
   box-shadow: 0 10px 24px #43368924;
   list-style: none;
+}
+
+:is(.catalog-select-menu, .level-progress-popover):popover-open {
+  position: fixed;
+  inset: auto;
+}
+
+.catalog-select-menu:popover-open {
+  width: var(--popover-trigger-width);
 }
 
 .catalog-select-menu li {
@@ -1639,13 +1667,7 @@ span.spelling-slot {
 
 .setup-start .primary-button {
   min-height: var(--setup-field-height);
-  background: linear-gradient(120deg, #8664fe66, #3e26b766) #6643e9;
   white-space: nowrap;
-}
-
-.setup-start .primary-button:enabled:hover {
-  background-color: #3a18b4;
-  filter: none;
 }
 
 @media (hover: hover) {
@@ -1659,10 +1681,6 @@ span.spelling-slot {
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .account summary {
     transition: background-color 170ms ease, border-color 170ms ease, color 170ms ease;
-  }
-
-  .setup-start .primary-button {
-    transition: background-color 170ms ease;
   }
 
   .catalog-table tbody tr {
@@ -1736,10 +1754,19 @@ span.spelling-slot {
   gap: 8px;
 }
 
-.study-settings-form .study-method-switch,
+.study-settings-form .study-method-switch {
+  display: grid;
+  min-height: 36px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
 .study-settings-accent {
   display: flex;
   min-height: 36px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -1748,10 +1775,10 @@ span.spelling-slot {
 
 .study-method-switch input {
   display: grid;
-  width: 38px;
-  height: 22px;
-  flex: none;
-  align-items: center;
+  width: 44px;
+  height: 24px;
+  place-items: center start;
+  margin: 0;
   padding: 3px;
   border: 1px solid #c8c5dd;
   border-radius: 999px;
@@ -1761,8 +1788,8 @@ span.spelling-slot {
 }
 
 .study-method-switch input::before {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px #48406e33;
@@ -1868,24 +1895,27 @@ span.spelling-slot {
 
 @media (min-width: 801px) {
   .app-shell:has(.setup-panel) {
-    height: 100svh;
-    min-height: 30rem;
-    padding-block: 14px 18px;
+    padding-block-start: 14px;
   }
 
-  .app-shell:has(.setup-panel) .app-header {
-    flex-shrink: 0;
+  .app-shell:has(.study-setup-panel:not([hidden])) {
+    height: 100svh;
+    min-height: 30rem;
+    padding-block-end: 18px;
   }
 
   .app-main:has(.setup-panel) {
+    margin-top: clamp(16px, 2.4svh, 24px);
+  }
+
+  .app-main:has(.study-setup-panel:not([hidden])) {
     display: flex;
     flex: 1;
     min-height: 0;
     flex-direction: column;
-    margin-top: clamp(16px, 2.4svh, 24px);
   }
 
-  .setup-panel {
+  .study-setup-panel:not([hidden]) {
     display: flex;
     min-height: 0;
     flex-direction: column;
@@ -1979,7 +2009,7 @@ span.spelling-slot {
 
 @media (max-width: 640px) {
   .catalog-select-menu {
-    max-height: min(20rem, 36svh);
+    --catalog-menu-height: 36svh;
   }
 
   .setup-footer-catalog {

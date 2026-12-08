@@ -10,7 +10,6 @@ interface Props {
   learnedFeedbackRevision: number | null
   onAnswer: (id: number) => void
   onSpellingTile: (id: number) => void
-  onSpellingConfirmed: () => void
   onAccent: (accent: string) => void
   onReveal: () => void
   onStatus: (type: WordAction) => void
@@ -53,7 +52,7 @@ function fitPrompt(heading: HTMLHeadingElement, width: number) {
   }
 }
 
-export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onSpellingTile, onSpellingConfirmed, onAccent, onReveal, onStatus, onPause }: Props) {
+export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onSpellingTile, onAccent, onReveal, onStatus, onPause }: Props) {
   const card = attempt.packet.cards[attempt.index]
   const prompt = useRef<HTMLHeadingElement>(null)
   const displayedCard = useRef(card)
@@ -67,6 +66,8 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
   const assembled = spelling ? spellingText(spelling, placed) : null
   const correct = spelling ? assembled === card.word.english : firstAnswer === card.answer_id
   const wrong = spelling ? assembled !== null && !correct : firstAnswer !== undefined && !correct
+  const spellingCorrect = spelling && correct
+  const feedback = spellingCorrect ? 'Слово составлено верно' : learnedFeedbackRevision !== null ? 'Слово выучено' : null
   const englishPrompt = card.direction === 'en_ru'
   const action = card.kind === 'learning' ? 'learned' : 'relearn'
   const preferred = attempt.accent ?? attempt.packet.accent ?? 'en-GB'
@@ -141,7 +142,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
               </h1>
               {spelling && (
                 <SpellingAnswer prompt={spelling} placed={placed} text={assembled} correct={correct}
-                  busy={busy} onTile={onSpellingTile} onConfirm={onSpellingConfirmed} />
+                  busy={busy} onTile={onSpellingTile} />
               )}
               {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
               {(englishPrompt || revealed) && (
@@ -152,9 +153,9 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
               )}
             </>
           )}
-          {learnedFeedbackRevision !== null && (
-            <div key={learnedFeedbackRevision} className="learned-feedback" aria-hidden="true">
-              <span>✓</span> Слово выучено
+          {feedback && (
+            <div key={spellingCorrect ? `spelling-${card.id}` : learnedFeedbackRevision} className="study-feedback" aria-hidden="true">
+              <span>✓</span> {feedback}
             </div>
           )}
         </article>
@@ -189,9 +190,9 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
       )}
 
       <p className="sr-only" role="status">
-        {correct ? 'Верно.' : wrong ? spelling ? 'Неверно. Верните буквы и попробуйте ещё раз.' : 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
+        {correct && !spelling ? 'Верно.' : wrong ? spelling ? 'Неверно. Верните буквы и попробуйте ещё раз.' : 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
       </p>
-      <p className="sr-only" role="status">{learnedFeedbackRevision !== null ? 'Слово выучено.' : ''}</p>
+      <p className="sr-only" role="status">{feedback ? `${feedback}.` : ''}</p>
       <footer className="study-footer">
         <span>Задание {attempt.history.length} из {cardTotal(attempt)}</span>
         <button type="button" className="pause-button" disabled={busy} onClick={onPause}>

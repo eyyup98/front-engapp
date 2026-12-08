@@ -1,0 +1,247 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ApiError, catalogLevels, studyStatistics } from './api'
+import type { StudyStatisticsFilters, StudyStatisticsReport, StudyStatisticsWord } from './api'
+import CatalogSelect from './CatalogSelect'
+import StatisticsDynamics from './StatisticsDynamics'
+import './StudyStatistics.css'
+
+const sections = [
+  { value: 'all', label: 'Все слова' },
+  ...catalogLevels.map((value) => ({ value, label: value })),
+  { value: 'mine', label: 'Мои слова', emphasized: true, dividerBefore: true },
+] as const
+const statuses = [
+  { value: 'all', label: 'Все статусы' },
+  { value: 'learning', label: 'В изучении' },
+  { value: 'learned', label: 'Выучено' },
+] as const
+const sorts = [
+  { value: 'english', label: 'Английское слово' },
+  { value: 'id', label: 'ID карточки' },
+  { value: 'shown_count', label: 'Число показов' },
+] as const
+const summaryLabels = [
+  ['words', 'Показано карточек'], ['learning', 'В изучении'], ['learned', 'Выучено'], ['due', 'Пора повторить'],
+] as const
+const difficultLabels = [
+  ['errors', 'Больше ошибок'], ['accuracy', 'Ниже точность'], ['reveals', 'Чаще открывали перевод'], ['review_errors', 'Ошибки на повторении'],
+] as const
+const number = new Intl.NumberFormat('ru-RU')
+const plural = new Intl.PluralRules('ru-RU')
+
+function sectionLabel(section: string | null) {
+  return section === 'mine' ? 'Мои слова' : section ?? '—'
+}
+
+function accuracy(word: StudyStatisticsWord) {
+  return word.accuracy_percent === null ? '—'
+    : `${number.format(word.correct_count)} из ${number.format(word.answer_count)} · ${number.format(word.accuracy_percent)}%`
+}
+
+function daysAgo(days: number) {
+  if (days === 0) return 'Сегодня'
+  const form = plural.select(days)
+  return `${number.format(days)} ${form === 'one' ? 'день' : form === 'few' ? 'дня' : 'дней'} назад`
+}
+
+function DateValue({ date, formatter }: { date: string | null; formatter: Intl.DateTimeFormat }) {
+  return date ? <time dateTime={date}>{formatter.format(new Date(date))}</time> : '—'
+}
+
+function StatisticsSummary({ summary }: { summary: StudyStatisticsReport['summary'] }) {
+  return (
+    <section className="statistics-section" aria-labelledby="statistics-summary-title">
+      <h2 id="statistics-summary-title">Сводка</h2>
+      <dl className="statistics-summary">
+        {summaryLabels.map(([key, label]) => (
+          <div key={key}><dt>{label}</dt><dd>{number.format(summary[key])}</dd></div>
+        ))}
+      </dl>
+      {summary.sections.length > 0 && (
+        <div className="catalog-table-scroll statistics-sections" tabIndex={0} role="region" aria-label="Сводка по разделам">
+          <table className="catalog-table">
+            <thead><tr><th scope="col">Раздел</th>{summaryLabels.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead>
+            <tbody>{summary.sections.map((item) => (
+              <tr key={item.section ?? ''}>
+                <th scope="row">{sectionLabel(item.section)}</th>
+                {summaryLabels.map(([key]) => <td key={key}>{number.format(item[key])}</td>)}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function StatisticsTable({ words, formatter, loading, onPage }: {
+  words: StudyStatisticsReport['words']
+  formatter: Intl.DateTimeFormat
+  loading: boolean
+  onPage: (page: number) => void
+}) {
+  return (
+    <section className="statistics-section" aria-labelledby="statistics-words-title" aria-busy={loading}>
+      <h2 id="statistics-words-title">Карточки</h2>
+      <div className="catalog-table-scroll statistics-word-scroll" tabIndex={0} role="region" aria-label="Статистика по карточкам">
+        <table className="catalog-table statistics-table">
+          <colgroup><col style={{ width: '21%' }} /><col style={{ width: '16%' }} /><col style={{ width: '18%' }} />
+            <col style={{ width: '19%' }} /><col style={{ width: '13%' }} /><col style={{ width: '13%' }} /></colgroup>
+          <thead><tr>
+            <th scope="col">Карточка</th><th scope="col">Статус</th><th scope="col">Показы</th>
+            <th scope="col">Ответы за период</th><th scope="col">Точность</th><th scope="col">Последнее повторение</th>
+          </tr></thead>
+          <tbody>
+            {words.data.map((word) => (
+              <tr key={word.id} data-word-id={word.id}>
+                <th scope="row">
+                  <span className="catalog-word statistics-line" lang="en">{word.english}</span>
+                  <span className="catalog-translation statistics-line">{word.russian}</span>
+                  <small className="statistics-line">#{word.id} · {sectionLabel(word.section)}</small>
+                </th>
+                <td>
+                  <span className="catalog-status" data-status={word.status}>{word.status === 'learned' ? 'Выучено' : 'В изучении'}</span>
+                  <small className="statistics-line">Добавлено <DateValue date={word.added_at} formatter={formatter} /></small>
+                  {word.learned_at && <small className="statistics-line">Выучено <DateValue date={word.learned_at} formatter={formatter} /></small>}
+                </td>
+                <td>
+                  <strong className="statistics-line">{number.format(word.shown_count)}</strong>
+                  <small className="statistics-line">Первый <DateValue date={word.first_shown_at} formatter={formatter} /></small>
+                  <small className="statistics-line">Последний <DateValue date={word.last_shown_at} formatter={formatter} /></small>
+                  <small className="statistics-line">{daysAgo(word.days_since_last_shown)}</small>
+                </td>
+                <td>
+                  <span className="statistics-line">Верно без подсказки · <b>{number.format(word.correct_count)}</b></span>
+                  <span className="statistics-line">Ошибки · <b>{number.format(word.incorrect_count)}</b></span>
+                  {word.corrected_count > 0 && <small className="statistics-line">Из них исправлено · {number.format(word.corrected_count)}</small>}
+                  <span className="statistics-line">Верно с подсказкой · <b>{number.format(word.hinted_count)}</b></span>
+                  <span className="statistics-line">Без ответа · <b>{number.format(word.unanswered_count)}</b></span>
+                </td>
+                <td className="statistics-accuracy"><strong>{accuracy(word)}</strong></td>
+                <td><DateValue date={word.last_review_at} formatter={formatter} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {words.last_page > 1 && (
+        <nav className="catalog-pages" aria-label="Страницы статистики">
+          <button type="button" className="secondary-button" disabled={loading || words.current_page === 1} onClick={() => onPage(words.current_page - 1)}>Назад</button>
+          <span>Страница {words.current_page} из {words.last_page} · {number.format(words.total)} карточек</span>
+          <button type="button" className="secondary-button" disabled={loading || words.current_page === words.last_page} onClick={() => onPage(words.current_page + 1)}>Дальше</button>
+        </nav>
+      )}
+    </section>
+  )
+}
+
+function DifficultWords({ difficult, formatter }: { difficult: StudyStatisticsReport['difficult']; formatter: Intl.DateTimeFormat }) {
+  return (
+    <section className="statistics-section" aria-labelledby="statistics-difficult-title">
+      <h2 id="statistics-difficult-title">Сложные слова</h2>
+      <div className="statistics-difficult">
+        {difficultLabels.map(([key, label]) => (
+          <div key={key} className="statistics-ranking">
+            <h3>{label}</h3>
+            {difficult[key].length === 0 ? <p>За период нет данных</p> : (
+              <ol>
+                {difficult[key].map((word) => (
+                  <li key={word.id}>
+                    <span><strong lang="en">{word.english}</strong><small> #{word.id}</small></span>
+                    <span>{key === 'errors' ? number.format(word.incorrect_count) : key === 'accuracy' ? accuracy(word)
+                      : key === 'reveals' ? number.format(word.revealed_count) : <DateValue date={word.last_review_error_at} formatter={formatter} />}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+interface Props {
+  online: boolean
+  onBack: () => void
+  onSessionExpired: () => void
+}
+
+export default function StudyStatisticsScreen({ online, onBack, onSessionExpired }: Props) {
+  const title = useRef<HTMLHeadingElement>(null)
+  const fromId = useId()
+  const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  const [filters, setFilters] = useState<StudyStatisticsFilters>({
+    from: '', section: 'all', status: 'all', sort: 'english', direction: 'asc', page: 1,
+  })
+  const [retry, setRetry] = useState(0)
+  const criteriaKey = JSON.stringify({ ...filters, page: 1 })
+  const [result, setResult] = useState<{ filters: StudyStatisticsFilters; criteriaKey: string; retry: number; report?: StudyStatisticsReport; error?: boolean } | null>(null)
+  const current = result?.filters === filters && result.retry === retry ? result : null
+  const report = current?.report ?? (current === null && result?.criteriaKey === criteriaKey ? result.report : undefined)
+  const date = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: report?.timezone ?? timezone })
+
+  useLayoutEffect(() => title.current?.focus(), [])
+
+  useEffect(() => {
+    if (!online) return
+    const controller = new AbortController()
+    void studyStatistics(filters, timezone, controller.signal).then((report) => {
+      if (!controller.signal.aborted) setResult({ filters, criteriaKey, retry, report })
+    }).catch((failure: unknown) => {
+      if (controller.signal.aborted) return
+      if (failure instanceof ApiError && failure.status === 401) onSessionExpired()
+      else setResult({ filters, criteriaKey, retry, error: true })
+    })
+    return () => controller.abort()
+  }, [criteriaKey, filters, online, onSessionExpired, retry, timezone])
+
+  function change(patch: Partial<StudyStatisticsFilters>) {
+    setFilters((previous) => ({ ...previous, page: 1, ...patch }))
+  }
+
+  return (
+    <section className="surface setup-panel statistics-panel" aria-labelledby="statistics-title">
+      <div className="statistics-header">
+        <h1 id="statistics-title" ref={title} tabIndex={-1}>Статистика</h1>
+        <button className="secondary-button" type="button" onClick={onBack}>К каталогу</button>
+      </div>
+      <div className="statistics-filters" role="group" aria-label="Фильтры статистики">
+        <div className="catalog-select statistics-date">
+          <label htmlFor={fromId}>Дата с</label>
+          <div className="statistics-date-control">
+            <input id={fromId} type="date" value={filters.from} data-empty={!filters.from || undefined}
+              aria-describedby={!filters.from ? `${fromId}-empty` : undefined} onChange={(event) => change({ from: event.target.value })} />
+            {filters.from ? <button type="button" className="text-button" aria-label="Сбросить дату" onClick={() => change({ from: '' })}>×</button>
+              : <span id={`${fromId}-empty`} className="statistics-no-date"><span>За всё время</span></span>}
+          </div>
+        </div>
+        <CatalogSelect label="Раздел" value={filters.section} options={sections} onChange={(section) => change({ section })} />
+        <CatalogSelect label="Статус" value={filters.status} options={statuses} onChange={(status) => change({ status })} />
+        <div className="catalog-sort">
+          <CatalogSelect label="Сортировка" value={filters.sort} options={sorts} onChange={(sort) => change({ sort })} />
+          <button type="button" className="catalog-sort-direction"
+            title={filters.direction === 'asc' ? 'По возрастанию' : 'По убыванию'}
+            aria-label={filters.direction === 'asc' ? 'По возрастанию. Изменить порядок' : 'По убыванию. Изменить порядок'}
+            onClick={() => change({ direction: filters.direction === 'asc' ? 'desc' : 'asc' })}>
+            <span aria-hidden="true">{filters.direction === 'asc' ? '↑' : '↓'}</span>
+          </button>
+        </div>
+      </div>
+      {!online ? <p role="status">Подключитесь к сети, чтобы загрузить статистику.</p>
+        : current?.error ? <p className="inline-error" role="alert">Не удалось загрузить статистику. <button type="button" className="text-button" onClick={() => setRetry(retry + 1)}>Повторить</button></p>
+          : report ? (
+            <>
+              <StatisticsSummary summary={report.summary} />
+              {report.summary.words ? (
+                <>
+                  <StatisticsDynamics dynamics={report.dynamics} />
+                  <DifficultWords difficult={report.difficult} formatter={date} />
+                  <StatisticsTable words={report.words} formatter={date} loading={current === null} onPage={(page) => change({ page })} />
+                </>
+              ) : <p role="status">По выбранным фильтрам нет сохранённых показов.</p>}
+            </>
+          ) : <p role="status">Загружаем статистику…</p>}
+    </section>
+  )
+}

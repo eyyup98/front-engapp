@@ -29,6 +29,67 @@ export type SortDirection = 'asc' | 'desc'
 export const catalogLevels = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const
 export type CatalogSection = 'all' | 'mine' | (typeof catalogLevels)[number]
 
+export type StudyStatisticsSort = 'english' | 'id' | 'shown_count'
+export type StudyStatisticsStatus = 'learning' | 'learned'
+
+export interface StudyStatisticsFilters {
+  from: string
+  section: CatalogSection
+  status: 'all' | StudyStatisticsStatus
+  sort: StudyStatisticsSort
+  direction: SortDirection
+  page: number
+}
+
+export interface StudyStatisticsWord {
+  id: number
+  english: string
+  russian: string
+  section: string | null
+  status: StudyStatisticsStatus
+  added_at: string | null
+  learned_at: string | null
+  shown_count: number
+  first_shown_at: string
+  last_shown_at: string
+  days_since_last_shown: number
+  correct_count: number
+  incorrect_count: number
+  corrected_count: number
+  hinted_count: number
+  unanswered_count: number
+  revealed_count: number
+  answer_count: number
+  accuracy_percent: number | null
+  last_review_at: string | null
+  last_review_error_at: string | null
+}
+
+interface StudyStatisticsCounts {
+  words: number
+  learning: number
+  learned: number
+  due: number
+}
+
+export interface StudyStatisticsBucket {
+  date: string
+  shown: number
+  words: number
+  first_shown: number
+  learned: number
+  correct: number
+  incorrect: number
+}
+
+export interface StudyStatisticsReport {
+  timezone: string
+  words: { data: StudyStatisticsWord[]; current_page: number; last_page: number; total: number }
+  summary: StudyStatisticsCounts & { sections: (StudyStatisticsCounts & { section: string | null })[] }
+  dynamics: { days: StudyStatisticsBucket[]; weeks: StudyStatisticsBucket[] }
+  difficult: Record<'errors' | 'accuracy' | 'reveals' | 'review_errors', StudyStatisticsWord[]>
+}
+
 export interface CatalogWord extends Word {
   is_added: boolean
   is_personal: boolean
@@ -143,6 +204,12 @@ export function catalog(page: number, { search, level, status, source, sort, dir
 }
 
 export const studyTotals = (signal?: AbortSignal) => request<StudyProgress>('/study-words', { signal })
+
+export function studyStatistics(filters: StudyStatisticsFilters, timezone: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ ...filters, page: String(filters.page), timezone })
+  if (!filters.from) query.delete('from')
+  return request<StudyStatisticsReport>(`/study-statistics?${query}`, { signal })
+}
 
 export const addWords = (ids: number[]) => post<AddedWords>('/study-words', JSON.stringify({ word_ids: ids }))
 

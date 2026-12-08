@@ -6,7 +6,7 @@ import {
   AttemptChanged, cacheApplication, cacheRecordings, missingListeningAudio, readAttempt, readIdentity, registerStudyWorker,
   removeAttempt, saveAttempt, writeIdentity,
 } from './offline'
-import { changeWordStatus, chooseAnswer, confirmSpelling, defaultStudySettings, finish, moveSpellingTile, reveal, selectedOption, start, stepAfterCorrect, summarize } from './study'
+import { changeWordStatus, chooseAnswer, confirmSpelling, defaultStudySettings, finish, moveSpellingTile, reveal, selectedOption, spellingText, start, stepAfterCorrect, summarize } from './study'
 import type { Attempt, StudySettings } from './study'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
@@ -251,10 +251,15 @@ export default function App() {
   useEffect(() => {
     if (busy || needsLogin || attempt?.phase !== 'active') return
     const current = attempt.packet.cards[attempt.index]
-    if (selectedOption(attempt.history.at(-1)) !== current.answer_id) return
+    const correct = current.spelling
+      ? attempt.spellingSlots && spellingText(current.spelling, attempt.spellingSlots) === current.word.english
+      : selectedOption(attempt.history.at(-1)) === current.answer_id
+    if (!correct) return
+
     const timer = window.setTimeout(() => {
-      void run(async () => { await persist(attempt, stepAfterCorrect(attempt)) })
-    }, 420)
+      const next = current.spelling ? confirmSpelling(attempt) : stepAfterCorrect(attempt)
+      if (next !== attempt) void run(async () => { await persist(attempt, next) })
+    }, current.spelling ? 1000 : 420)
     return () => window.clearTimeout(timer)
   }, [attempt, busy, needsLogin, persist, run])
 
@@ -501,7 +506,6 @@ export default function App() {
               learnedFeedbackRevision={learnedFeedback?.packetId === attempt.packet.id ? learnedFeedback.revision : null}
               onAnswer={(id) => update((previous) => chooseAnswer(previous, id))}
               onSpellingTile={(id) => update((previous) => moveSpellingTile(previous, id))}
-              onSpellingConfirmed={() => update(confirmSpelling)}
               onAccent={(accent) => update((previous) => ({ ...previous, accent }))}
               onReveal={() => update(reveal)}
               onStatus={(type) => update((previous) => changeWordStatus(previous, type), type === 'learned')}

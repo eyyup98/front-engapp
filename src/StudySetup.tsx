@@ -6,7 +6,9 @@ import PersonalWordDialog from './PersonalWordDialog'
 import type { PersonalWordAction } from './PersonalWordDialog'
 import PersonalWordMenu from './PersonalWordMenu'
 import StudySettingsDialog from './StudySettingsDialog'
+import StudyStatisticsScreen from './StudyStatisticsScreen'
 import type { StudySettings } from './study'
+import useAnchoredPopover from './useAnchoredPopover'
 import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
@@ -72,9 +74,14 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   const [relearnError, setRelearnError] = useState('')
   const [personalAction, setPersonalAction] = useState<PersonalWordAction | null>(null)
   const [studySettingsOpen, setStudySettingsOpen] = useState(false)
+  const [statisticsOpen, setStatisticsOpen] = useState(false)
+  const statisticsButton = useRef<HTMLButtonElement>(null)
   const [personalNotice, setPersonalNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [levelProgressOpen, setLevelProgressOpen] = useState(false)
   const levelProgress = useRef<HTMLDetailsElement>(null)
+  const levelProgressTrigger = useRef<HTMLElement>(null)
+  const levelProgressPopover = useRef<HTMLDivElement>(null)
   const query = search.trim()
   const mineOnly = section === 'mine'
   const source = mineOnly ? 'mine' : undefined
@@ -87,8 +94,10 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
 
   const closeLevelProgress = useCallback(() => {
     if (levelProgress.current?.open) levelProgress.current.open = false
+    setLevelProgressOpen(false)
   }, [])
-  useOutsidePointerDown(levelProgress, closeLevelProgress)
+  useOutsidePointerDown(levelProgress, closeLevelProgress, levelProgressOpen)
+  useAnchoredPopover(levelProgressTrigger, levelProgressPopover, levelProgressOpen, closeLevelProgress)
 
   useEffect(() => {
     if (!online) return
@@ -207,42 +216,58 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     total: sum.total + total_count,
   }), { learned: 0, total: 0 })
 
-  return (
-    <section className="surface setup-panel" aria-label="Подготовка подхода">
+  const setup = (
+    <section className="surface setup-panel study-setup-panel" aria-label="Подготовка подхода" hidden={statisticsOpen}>
       <header className="setup-progress">
         <div className="setup-progress-controls">
           {levelCounts.length > 0 && (
-            <details className="level-progress" ref={levelProgress}>
-              <summary onKeyDown={(event) => {
-                if (event.key === 'Escape') closeLevelProgress()
-              }}>Прогресс по уровням</summary>
-              <table aria-label="Прогресс по уровням">
-                <thead>
-                  <tr>
-                    <th scope="col">Уровень</th>
-                    <th scope="col">Выучено</th>
-                    <th scope="col">Всего</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {levelCounts.map(({ level, learned_count, total_count }) => (
-                    <tr key={level}>
-                      <th scope="row">{level}</th>
-                      <td>{learned_count.toLocaleString('ru-RU')}</td>
-                      <td>{total_count.toLocaleString('ru-RU')}</td>
+            <details
+              className="level-progress"
+              ref={levelProgress}
+              onToggle={(event) => {
+                if (event.target === event.currentTarget) setLevelProgressOpen(event.currentTarget.open)
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || !event.currentTarget.open) return
+                event.preventDefault()
+                closeLevelProgress()
+                levelProgressTrigger.current?.focus({ preventScroll: true })
+              }}
+            >
+              <summary ref={levelProgressTrigger}>Прогресс по уровням</summary>
+              <div className="level-progress-popover" ref={levelProgressPopover} popover="manual">
+                <table aria-label="Прогресс по уровням">
+                  <thead>
+                    <tr>
+                      <th scope="col">Уровень</th>
+                      <th scope="col">Выучено</th>
+                      <th scope="col">Всего</th>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <th scope="row">Итого</th>
-                    <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
-                    <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
-                  </tr>
-                </tfoot>
-              </table>
+                  </thead>
+                  <tbody>
+                    {levelCounts.map(({ level, learned_count, total_count }) => (
+                      <tr key={level}>
+                        <th scope="row">{level}</th>
+                        <td>{learned_count.toLocaleString('ru-RU')}</td>
+                        <td>{total_count.toLocaleString('ru-RU')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">Итого</th>
+                      <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
+                      <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             </details>
           )}
+          <button type="button" className="secondary-button statistics-open-button" ref={statisticsButton} onClick={() => {
+            closeLevelProgress()
+            setStatisticsOpen(true)
+          }}>Статистика</button>
           <button
             type="button"
             className="secondary-button add-personal-word"
@@ -507,5 +532,15 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
         />
       )}
     </section>
+  )
+
+  return (
+    <>
+      {setup}
+      {statisticsOpen && <StudyStatisticsScreen online={online} onSessionExpired={onSessionExpired} onBack={() => {
+        setStatisticsOpen(false)
+        window.requestAnimationFrame(() => statisticsButton.current?.focus())
+      }} />}
+    </>
   )
 }

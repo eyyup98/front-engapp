@@ -7,17 +7,11 @@ interface AnswerProps {
   correct: boolean
   busy: boolean
   onTile: (id: number) => void
-  onConfirm: () => void
 }
 
-export function SpellingAnswer({ prompt, placed, text, correct, busy, onTile, onConfirm }: AnswerProps) {
+export function SpellingAnswer({ prompt, placed, text, correct, busy, onTile }: AnswerProps) {
   if (correct) {
-    return (
-      <button type="button" className="spelling-complete" lang="en" disabled={busy} onClick={onConfirm}
-        aria-label={text + '. Следующее задание'}>
-        {text}
-      </button>
-    )
+    return <span className="spelling-complete" lang="en">{text}</span>
   }
 
   const letters = new Map(prompt.tiles.map(({ id, text: letter }) => [id, letter]))

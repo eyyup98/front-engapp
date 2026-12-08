@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import useAnchoredPopover from './useAnchoredPopover'
 import useOutsidePointerDown from './useOutsidePointerDown'
 
 interface Props<Value extends string> {
@@ -25,8 +26,9 @@ export default function CatalogSelect<Value extends string>({ label, value, opti
     search.current = { text: '', time: 0 }
   }, [])
   useOutsidePointerDown(field, close, open)
+  useAnchoredPopover(trigger, menu, open, close)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeIndex === null) return
     const list = menu.current
     const option = list?.children.item(activeIndex)
@@ -111,6 +113,7 @@ export default function CatalogSelect<Value extends string>({ label, value, opti
         role="listbox"
         aria-labelledby={`${id}-label`}
         className="catalog-select-menu"
+        popover="manual"
         hidden={!open}
         onMouseDown={(event) => event.preventDefault()}
       >
