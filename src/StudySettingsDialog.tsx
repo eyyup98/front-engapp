@@ -2,13 +2,18 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, saveStudySettings } from './api'
 import { studyMethods } from './study'
-import type { StudyMethod, StudySettings } from './study'
+import type { StudyMethod, StudySettings, TasksPerWord } from './study'
 
 const methodLabels: Record<StudyMethod, string> = {
   ru_card: 'Русская карточка',
   en_card: 'Английская карточка',
   listening: 'Аудирование',
   spelling: 'Составление слова',
+}
+
+const taskOptions: Record<TasksPerWord, { label: string; description: string }> = {
+  all: { label: 'Все виды', description: 'По одному заданию каждого включённого вида' },
+  one: { label: 'Одно упражнение', description: 'Каждое слово встретится один раз за подход' },
 }
 
 interface Props {
@@ -21,9 +26,14 @@ interface Props {
 
 export default function StudySettingsDialog({ settings, online, onClose, onSaved, onSessionExpired }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const tasksInfo = useRef<HTMLButtonElement>(null)
   const submitting = useRef(false)
   const title = useId()
-  const [draft, setDraft] = useState(settings)
+  const tasksLabel = useId()
+  const tasksDescription = useId()
+  const tasksExplanation = useId()
+  const [draft, setDraft] = useState(() => ({ ...settings, tasks_per_word: settings.tasks_per_word ?? 'all' }))
+  const [showTasksExplanation, setShowTasksExplanation] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -64,7 +74,15 @@ export default function StudySettingsDialog({ settings, online, onClose, onSaved
       className="personal-word-dialog"
       aria-labelledby={title}
       onClose={onClose}
-      onCancel={(event) => { if (busy) event.preventDefault() }}
+      onCancel={(event) => {
+        if (showTasksExplanation) {
+          event.preventDefault()
+          setShowTasksExplanation(false)
+          tasksInfo.current?.focus()
+        } else if (busy) {
+          event.preventDefault()
+        }
+      }}
     >
       <form className="personal-word-form study-settings-form" onSubmit={(event) => void submit(event)}>
         <h2 id={title}>Настройки обучения</h2>
@@ -76,6 +94,36 @@ export default function StudySettingsDialog({ settings, online, onClose, onSaved
             </label>
           ))}
         </fieldset>
+        <div className="study-settings-tasks">
+          <div className="study-settings-tasks-heading">
+            <span id={tasksLabel}>Упражнения для каждого слова</span>
+            <button
+              ref={tasksInfo}
+              className="study-settings-tasks-info"
+              type="button"
+              aria-label="Пояснение к выбору упражнений"
+              aria-controls={tasksExplanation}
+              aria-expanded={showTasksExplanation}
+              onClick={() => setShowTasksExplanation((open) => !open)}
+            >
+              <span aria-hidden="true">ⓘ</span>
+            </button>
+          </div>
+          <div className="segmented" role="group" aria-labelledby={tasksLabel} aria-describedby={tasksDescription}>
+            {(['all', 'one'] as const).map((value) => (
+              <button key={value} type="button" aria-pressed={value === draft.tasks_per_word} disabled={busy}
+                onClick={() => setDraft((current) => ({ ...current, tasks_per_word: value }))}>
+                {taskOptions[value].label}
+              </button>
+            ))}
+          </div>
+          <p className="study-settings-tasks-description" id={tasksDescription}>{taskOptions[draft.tasks_per_word].description}</p>
+          <p className="study-settings-tasks-explanation" id={tasksExplanation} hidden={!showTasksExplanation}>
+            Если выбрано 20 слов и для каждого доступны четыре вида, режим „Все виды“ даст 80 основных заданий,
+            а „Одно упражнение“ — 20. Во втором режиме задания распределяются между видами примерно поровну.
+            Для каждого слова приоритет у вида, в котором оно ещё не показывалось.
+          </p>
+        </div>
         <div className="study-settings-accent">
           <span>Произношение</span>
           <div className="segmented" role="group" aria-label="Английское произношение">

@@ -1919,6 +1919,61 @@
   font-weight: 650;
 }
 
+.study-settings-tasks {
+  display: grid;
+  gap: 6px;
+}
+
+.study-settings-tasks-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+}
+
+.study-settings-tasks-info {
+  display: grid;
+  flex: 0 0 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--violet-ink);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.study-settings-tasks-info[aria-expanded="true"] {
+  background: #e8defa;
+}
+
+.study-settings-tasks .segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.study-settings-tasks .segmented button {
+  height: 100%;
+  padding-inline: 8px;
+  white-space: normal;
+}
+
+.study-settings-tasks-description,
+.study-settings-tasks-explanation {
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+
+.study-settings-tasks-explanation {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8f6fe;
+}
+
 .study-method-switch input {
   display: grid;
   width: 44px;

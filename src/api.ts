@@ -139,9 +139,11 @@ export interface CatalogStudyPreview {
   section_count: number
   other_count: number
   new_count: number
+  learning_task_count?: number
+  review_task_count?: number
 }
 
-export type WordSelection = CatalogStudySelection | { count: number; section: CatalogSection; wordLimit?: number }
+export type WordSelection = (CatalogStudySelection & { requestId?: string }) | { count: number; section: CatalogSection; wordLimit?: number }
 type AddedWords = StudyTotals & { added_word_ids: number[] }
 type WriteMethod = 'POST' | 'PATCH' | 'DELETE'
 
@@ -254,9 +256,9 @@ export const saveStudySettings = (settings: StudySettings) => (
   write<{ study_settings: StudySettings }>('PATCH', '/study-settings', JSON.stringify(settings))
 )
 
-export function previewCatalogStudy(selection: CatalogStudySelection, signal: AbortSignal) {
+export function previewCatalogStudy(selection: CatalogStudySelection, requestId: string, signal: AbortSignal) {
   return write<CatalogStudyPreview>('POST', '/study-sessions/preview', JSON.stringify({
-    catalog: selection.catalog, word_limit: selection.wordLimit,
+    catalog: selection.catalog, word_limit: selection.wordLimit, request_id: requestId,
   }), signal)
 }
 

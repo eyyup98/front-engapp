@@ -1,13 +1,15 @@
 export const studyMethods = ['ru_card', 'en_card', 'listening', 'spelling'] as const
 export type StudyMethod = (typeof studyMethods)[number]
 export type Accent = 'en-GB' | 'en-US'
+export type TasksPerWord = 'all' | 'one'
 
 export interface StudySettings {
   methods: StudyMethod[]
   accent: Accent
+  tasks_per_word: TasksPerWord
 }
 
-export const defaultStudySettings: StudySettings = { methods: ['ru_card', 'en_card'], accent: 'en-GB' }
+export const defaultStudySettings: StudySettings = { methods: ['ru_card', 'en_card'], accent: 'en-GB', tasks_per_word: 'all' }
 
 type Mode = 'mixed' | 'ru' | 'en' | 'methods'
 export type Direction = 'en_ru' | 'ru_en'

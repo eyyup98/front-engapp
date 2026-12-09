@@ -74,7 +74,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   const [filterControlsOpen, setFilterControlsOpen] = useState(false)
   const filterControlsId = useId()
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
-  const [previewResult, setPreviewResult] = useState<{ key: string; counts?: CatalogStudyPreview; error?: string } | null>(null)
+  const [previewResult, setPreviewResult] = useState<{ key: string; counts?: CatalogStudyPreview; requestId?: string; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
   const [changingStatusWordId, setChangingStatusWordId] = useState<number | null>(null)
@@ -104,9 +104,13 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
     catalog: { section, status: status || 'all', selected_ids: [...selected] },
     wordLimit,
   }), [section, status, selected, wordLimit])
-  const previewKey = JSON.stringify([selection, studySettings.methods, catalogRevision, refresh])
+  const previewKey = JSON.stringify([selection, studySettings.methods, studySettings.tasks_per_word, catalogRevision, refresh])
   const currentPreview = previewResult?.key === previewKey ? previewResult : null
   const preview = currentPreview?.counts
+  const taskSummary = [
+    preview?.learning_task_count && formatWordCount(preview.learning_task_count, { one: 'задание', few: 'задания', many: 'заданий' }),
+    preview?.review_task_count && formatWordCount(preview.review_task_count, { one: 'повтор', few: 'повтора', many: 'повторов' }),
+  ].filter(Boolean).join(' + ')
 
   const closeLevelProgress = useCallback(() => {
     if (levelProgress.current?.open) levelProgress.current.open = false
@@ -155,8 +159,9 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   useEffect(() => {
     if (!online || method !== 'manual' || !wordLimitValid || !hasStudyMethod) return
     const controller = new AbortController()
-    void previewCatalogStudy(selection, controller.signal).then((counts) => {
-      if (!controller.signal.aborted) setPreviewResult({ key: previewKey, counts })
+    const requestId = crypto.randomUUID()
+    void previewCatalogStudy(selection, requestId, controller.signal).then((counts) => {
+      if (!controller.signal.aborted) setPreviewResult({ key: previewKey, counts, requestId })
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
@@ -546,6 +551,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                         <p className="setup-preview-count">
                           В подходе — {formatWordCount(preview.word_count, { one: 'слово', few: 'слова', many: 'слов' })}
                         </p>
+                        {taskSummary && <p>{taskSummary}</p>}
                         {preview.other_count > 0 && (
                           <p>{preview.section_count} из {mineOnly ? `«${personalSectionLabel}»` : section} · {preview.other_count} из других разделов</p>
                         )}
@@ -589,7 +595,9 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                 className="primary-button"
                 disabled={!canPrepare}
                 aria-describedby={hasStudyMethod ? undefined : 'study-method-hint'}
-                onClick={() => onPrepare(method === 'manual' ? selection : { count: amount, section: randomSection, wordLimit })}
+                onClick={() => onPrepare(method === 'manual'
+                  ? { ...selection, requestId: currentPreview?.requestId }
+                  : { count: amount, section: randomSection, wordLimit })}
               >
                 Начать подход
               </button>

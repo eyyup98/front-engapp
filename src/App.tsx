@@ -327,7 +327,7 @@ export default function App() {
     if (!user || lock.current) return
     if (selection) {
       if (!(user.study_settings ?? defaultStudySettings).methods.length) return
-      plan.current = { selection }
+      plan.current = { selection, requestId: 'catalog' in selection ? selection.requestId : undefined }
       setWordNotice(null)
       setRandomAdded(null)
     }
