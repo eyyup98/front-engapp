@@ -1103,19 +1103,40 @@
   margin: 0;
 }
 
-.setup-totals {
+.setup-totals,
+.setup-totals-list {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 16px;
   max-width: 100%;
+}
+
+.setup-totals {
+  gap: 4px 12px;
   margin: 0 0 0 auto;
 }
 
-.setup-totals div {
+.setup-totals-section {
+  color: var(--violet-ink);
+  font-size: var(--setup-small-text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.setup-totals-section > span {
+  color: var(--muted);
+}
+
+.setup-totals-list {
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.setup-totals-list > div {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .result-stats div {

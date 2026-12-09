@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, addRandomWords, addWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
+import { ApiError, addRandomWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
 import type { User, WordSelection } from './api'
 import {
   AttemptChanged, cacheApplication, cacheRecordings, cardsWithAvailableAudio, readAttempt, readIdentity, registerStudyWorker,
@@ -339,22 +339,20 @@ export default function App() {
         const currentPlan = plan.current
         if (!currentPlan) throw new Error('Выберите слова для нового подхода.')
         const { selection: words } = currentPlan
-        if (!currentPlan.added) {
-          if ('ids' in words) {
-            if (words.ids.length) await addWords(words.ids)
-          } else if (words.count > 0) {
-            currentPlan.requestId ??= crypto.randomUUID()
-            const result = await addRandomWords(words.count, words.section, currentPlan.requestId)
-            setRandomAdded(result.added_word_ids.length)
-            if (result.active_count === 0) {
-              plan.current = null
-              setPreparation(null)
-              throw new Error('В выбранном разделе нет новых слов. Выберите другой раздел.')
-            }
+        if ('catalog' in words) {
+          currentPlan.requestId ??= crypto.randomUUID()
+        } else if (words.count > 0 && !currentPlan.added) {
+          currentPlan.requestId ??= crypto.randomUUID()
+          const result = await addRandomWords(words.count, words.section, currentPlan.requestId)
+          setRandomAdded(result.added_word_ids.length)
+          if (result.active_count === 0) {
+            plan.current = null
+            setPreparation(null)
+            throw new Error('В выбранном разделе нет новых слов. Выберите другой раздел.')
           }
           currentPlan.added = true
         }
-        const packet = await preparePacket(words.wordLimit)
+        const packet = await preparePacket(words, currentPlan.requestId)
         if (packet.cards.length === 0) throw new Error('Сервер вернул пустой набор карточек.')
         draft = await persist(null, {
           userId: user.id,
@@ -505,6 +503,7 @@ export default function App() {
             </section>
           ) : !attempt ? (
             <StudySetup
+              key={user.id}
               userId={user.id}
               online={online}
               catalogRevision={catalogRevision}

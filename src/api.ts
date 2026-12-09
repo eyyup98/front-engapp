@@ -20,8 +20,13 @@ export interface StudyTotals {
   learned_count: number
 }
 
+interface SectionCounts extends StudyTotals {
+  total_count: number
+}
+
 export interface StudyProgress extends StudyTotals {
-  level_counts?: (StudyTotals & { level: string; total_count: number })[]
+  level_counts?: (SectionCounts & { level: string })[]
+  personal_counts?: SectionCounts
 }
 
 export type CatalogStatus = 'new' | 'learning' | 'learned'
@@ -120,7 +125,23 @@ interface PersonalWordInput {
 
 export type PersonalWordResult = StudyTotals & { word: CatalogWord }
 export type DeletedPersonalWord = StudyTotals & { word_id: number }
-export type WordSelection = ({ ids: number[] } | { count: number; section: CatalogSection }) & { wordLimit?: number }
+export interface CatalogStudySelection {
+  catalog: {
+    section: CatalogSection
+    status: CatalogStatus | 'all'
+    selected_ids: number[]
+  }
+  wordLimit?: number
+}
+
+export interface CatalogStudyPreview {
+  word_count: number
+  section_count: number
+  other_count: number
+  new_count: number
+}
+
+export type WordSelection = CatalogStudySelection | { count: number; section: CatalogSection; wordLimit?: number }
 type AddedWords = StudyTotals & { added_word_ids: number[] }
 type WriteMethod = 'POST' | 'PATCH' | 'DELETE'
 
@@ -164,15 +185,15 @@ async function request<T>(path: string, options: { method?: WriteMethod; body?: 
   return response.json() as Promise<T>
 }
 
-async function write<T>(method: WriteMethod, path: string, body?: string): Promise<T> {
-  const options = { method, body }
+async function write<T>(method: WriteMethod, path: string, body?: string, signal?: AbortSignal): Promise<T> {
+  const options = { method, body, signal }
   try {
     return await request<T>(path, options)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 419) throw error
   }
 
-  await request('/csrf-cookie')
+  await request('/csrf-cookie', { signal })
   return request<T>(path, options)
 }
 
@@ -212,8 +233,6 @@ export function studyStatistics(filters: StudyStatisticsFilters, timezone: strin
   return request<StudyStatisticsReport>(`/study-statistics?${query}`, { signal })
 }
 
-export const addWords = (ids: number[]) => post<AddedWords>('/study-words', JSON.stringify({ word_ids: ids }))
-
 export const addRandomWords = (count: number, section: CatalogSection, requestId: string) => (
   post<AddedWords>('/study-words', JSON.stringify({ count, section, request_id: requestId }))
 )
@@ -235,9 +254,16 @@ export const saveStudySettings = (settings: StudySettings) => (
   write<{ study_settings: StudySettings }>('PATCH', '/study-settings', JSON.stringify(settings))
 )
 
-export const preparePacket = (wordLimit?: number) => (
-  post<StudyPacket>('/study-sessions', JSON.stringify({ word_limit: wordLimit }))
-)
+export function previewCatalogStudy(selection: CatalogStudySelection, signal: AbortSignal) {
+  return write<CatalogStudyPreview>('POST', '/study-sessions/preview', JSON.stringify({
+    catalog: selection.catalog, word_limit: selection.wordLimit,
+  }), signal)
+}
+
+export function preparePacket(selection: WordSelection, requestId?: string) {
+  const payload = 'catalog' in selection ? { catalog: selection.catalog, request_id: requestId } : {}
+  return post<StudyPacket>('/study-sessions', JSON.stringify({ ...payload, word_limit: selection.wordLimit }))
+}
 
 export function sendCompletion(id: string, body: string) {
   return post<StudySummary>(`/study-sessions/${encodeURIComponent(id)}/completion`, body)

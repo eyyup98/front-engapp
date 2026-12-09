@@ -183,12 +183,17 @@
 
   .setup-totals {
     width: 100%;
-    justify-content: space-between;
-    gap: 6px;
+    gap: 4px 8px;
     margin: 0;
   }
 
-  .setup-totals div {
+  .setup-totals-list {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    gap: 4px 6px;
+  }
+
+  .setup-totals-list > div {
     gap: 4px;
   }
 
@@ -542,12 +547,14 @@
   }
 }
 
-@media (max-width: 375px) {
+@media (max-width: 400px) {
   .setup-totals,
-  .setup-totals div {
+  .setup-totals-list,
+  .setup-totals-list > div {
     gap: 2px;
   }
 
+  .setup-totals-section,
   .setup-totals dt {
     font-size: .75rem;
   }

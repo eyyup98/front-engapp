@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ApiError, catalog, catalogLevels, setStudyWordStatus, studyTotals } from './api'
-import type { CatalogPage, CatalogSection, CatalogSort, CatalogStatus, CatalogWord, DeletedPersonalWord, PersonalWordResult, SortDirection, StudyProgress, StudyTotals, WordSelection } from './api'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ApiError, catalog, previewCatalogStudy, setStudyWordStatus, studyTotals } from './api'
+import type { CatalogPage, CatalogSection, CatalogStatus, CatalogStudyPreview, CatalogStudySelection, CatalogWord, DeletedPersonalWord, PersonalWordResult, StudyProgress, StudyTotals, WordSelection } from './api'
 import CatalogSelect from './CatalogSelect'
+import { personalSectionLabel, readCatalogSettings, saveCatalogSettings, sectionOptions, sortOptions, statusLabels, statusOptions } from './catalogSettings'
+import type { CatalogSettings } from './catalogSettings'
 import PersonalWordDialog from './PersonalWordDialog'
 import type { PersonalWordAction } from './PersonalWordDialog'
 import PersonalWordMenu from './PersonalWordMenu'
@@ -13,31 +15,7 @@ import useOutsidePointerDown from './useOutsidePointerDown'
 import { parseWordLimit } from './wordLimit'
 
 const randomWordCountKey = 'engapp:random-word-count'
-const personalSectionLabel = 'Мои слова'
-const sectionOptions = [
-  { value: 'all', label: 'Все слова' },
-  { value: 'mine', label: personalSectionLabel, emphasized: true },
-  ...catalogLevels.map((value) => ({ value, label: value, dividerBefore: value === 'A0' })),
-] as const
-
-const statusLabels: Record<CatalogStatus, string> = {
-  new: 'Новое',
-  learning: 'В изучении',
-  learned: 'Выучено',
-}
-const statusOptions: { value: CatalogStatus | ''; label: string }[] = [
-  { value: '', label: 'Все статусы' },
-  { value: 'new', label: 'Новые' },
-  { value: 'learning', label: statusLabels.learning },
-  { value: 'learned', label: statusLabels.learned },
-]
-const sortOptions: { value: CatalogSort | ''; label: string }[] = [
-  { value: '', label: 'По умолчанию' },
-  { value: 'english', label: 'Английское слово' },
-  { value: 'status', label: 'Статус' },
-  { value: 'section', label: 'Раздел' },
-  { value: 'id', label: 'ID карточки' },
-]
+const sectionProgressLabel = 'Прогресс по разделам'
 const wordPluralRules = new Intl.PluralRules('ru-RU')
 
 function formatWordCount(count: number, forms: { one: string; few: string; many: string }) {
@@ -91,15 +69,12 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState(readRandomWordCount)
   const [randomSection, setRandomSection] = useState<CatalogSection>('all')
-  const [search, setSearch] = useState('')
-  const [section, setSection] = useState<CatalogSection>('all')
-  const [status, setStatus] = useState<CatalogStatus | ''>('')
-  const [sort, setSort] = useState<CatalogSort | ''>('')
-  const [direction, setDirection] = useState<SortDirection>('asc')
+  const [catalogSettings, setCatalogSettings] = useState(() => readCatalogSettings(userId))
+  const { search, section, status, sort, direction, page } = catalogSettings
   const [filterControlsOpen, setFilterControlsOpen] = useState(false)
   const filterControlsId = useId()
-  const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
+  const [previewResult, setPreviewResult] = useState<{ key: string; counts?: CatalogStudyPreview; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
   const [changingStatusWordId, setChangingStatusWordId] = useState<number | null>(null)
@@ -123,6 +98,15 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   const currentCatalog = catalogResult?.key === catalogKey ? catalogResult : null
   const words = currentCatalog?.words
   const catalogError = currentCatalog?.error
+  const hasStudyMethod = studySettings.methods.length > 0
+  const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
+  const selection = useMemo<CatalogStudySelection>(() => ({
+    catalog: { section, status: status || 'all', selected_ids: [...selected] },
+    wordLimit,
+  }), [section, status, selected, wordLimit])
+  const previewKey = JSON.stringify([selection, studySettings.methods, catalogRevision, refresh])
+  const currentPreview = previewResult?.key === previewKey ? previewResult : null
+  const preview = currentPreview?.counts
 
   const closeLevelProgress = useCallback(() => {
     if (levelProgress.current?.open) levelProgress.current.open = false
@@ -130,6 +114,10 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   }, [])
   useOutsidePointerDown(levelProgress, closeLevelProgress, levelProgressOpen)
   useAnchoredPopover(levelProgressTrigger, levelProgressPopover, levelProgressOpen, closeLevelProgress)
+
+  useEffect(() => {
+    saveCatalogSettings(userId, catalogSettings)
+  }, [userId, catalogSettings])
 
   useEffect(() => {
     if (!online) return
@@ -152,7 +140,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
     void catalog(page, { search: query, level, status: status || undefined, source, sort: sort || undefined, direction }, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (page > result.last_page) {
-        setPage(result.last_page)
+        setCatalogSettings((current) => current.page === page ? { ...current, page: result.last_page } : current)
         return
       }
       setCatalogResult({ key: catalogKey, words: result })
@@ -163,6 +151,23 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
     })
     return () => controller.abort()
   }, [online, method, page, query, level, status, source, sort, direction, catalogKey, catalogRevision, refresh, onSessionExpired])
+
+  useEffect(() => {
+    if (!online || method !== 'manual' || !wordLimitValid || !hasStudyMethod) return
+    const controller = new AbortController()
+    void previewCatalogStudy(selection, controller.signal).then((counts) => {
+      if (!controller.signal.aborted) setPreviewResult({ key: previewKey, counts })
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      if (error instanceof ApiError && error.status === 401) onSessionExpired()
+      else setPreviewResult({ key: previewKey, error: 'Не удалось рассчитать состав подхода.' })
+    })
+    return () => controller.abort()
+  }, [online, method, wordLimitValid, hasStudyMethod, selection, previewKey, onSessionExpired])
+
+  function changeCatalog(patch: Partial<CatalogSettings>) {
+    setCatalogSettings((current) => ({ ...current, page: 1, ...patch }))
+  }
 
   function toggle(id: number) {
     setSelected((previous) => {
@@ -251,34 +256,40 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
     }
   }
 
-  const amount = method === 'manual' ? selected.size : Number(count)
-  const hasStudyMethod = studySettings.methods.length > 0
-  const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
-  const canPrepare = online && hasStudyMethod && changingStatusWordId === null && totals !== null && wordLimitValid
-    && isValidWordCount(amount) && (amount > 0 || totals.active_count > 0)
-  const studyPoolCount = (totals?.active_count ?? 0) + selected.size
-  const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
-  const levelCounts = totals?.level_counts ?? []
-  const levelTotals = levelCounts.reduce((sum, { new_count, active_count, learned_count, total_count }) => ({
+  const amount = Number(count)
+  const canPrepare = online && hasStudyMethod && changingStatusWordId === null && wordLimitValid
+    && (method === 'manual'
+      ? (preview?.word_count ?? 0) > 0
+      : totals !== null && isValidWordCount(amount) && (amount > 0 || totals.active_count > 0))
+  const sectionCounts = (totals?.level_counts ?? []).map(({ level, ...counts }) => ({ section: level, label: level, ...counts }))
+  if (totals?.personal_counts) sectionCounts.push({ section: 'mine', label: personalSectionLabel, ...totals.personal_counts })
+  const sectionTotals = sectionCounts.reduce((sum, { new_count, active_count, learned_count, total_count }) => ({
     newWords: sum.newWords + new_count,
     active: sum.active + active_count,
     learned: sum.learned + learned_count,
     total: sum.total + total_count,
   }), { newWords: 0, active: 0, learned: 0, total: 0 })
 
-  const progressTotals = totals && (
-    <dl className="setup-totals" aria-live="polite">
-      <div><dt>Новые</dt><dd>{totals.new_count}</dd></div>
-      <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
-      <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
-    </dl>
+  const visibleTotals = method === 'manual' && section !== 'all'
+    ? sectionCounts.find((entry) => entry.section === section)
+    : totals
+  const totalsLabel = method === 'manual' ? sectionOptions.find((option) => option.value === section)?.label : null
+  const progressTotals = visibleTotals && (
+    <div className="setup-totals" aria-live="polite" aria-atomic="true">
+      {totalsLabel && <span className="setup-totals-section">{totalsLabel} <span aria-hidden="true">·</span></span>}
+      <dl className="setup-totals-list">
+        <div><dt>Новые</dt><dd>{visibleTotals.new_count}</dd></div>
+        <div><dt>В изучении</dt><dd>{visibleTotals.active_count}</dd></div>
+        <div><dt>Выучено</dt><dd>{visibleTotals.learned_count}</dd></div>
+      </dl>
+    </div>
   )
 
   const setup = (
     <section className="surface setup-panel study-setup-panel" aria-label="Подготовка подхода" hidden={statisticsOpen}>
       <header className="setup-progress">
         <div className="setup-progress-controls">
-          {levelCounts.length > 0 && (
+          {sectionCounts.length > 0 && (
             <details
               className="level-progress"
               ref={levelProgress}
@@ -292,21 +303,21 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                 levelProgressTrigger.current?.focus({ preventScroll: true })
               }}
             >
-              <summary ref={levelProgressTrigger}>Прогресс по уровням</summary>
+              <summary ref={levelProgressTrigger}>{sectionProgressLabel}</summary>
               <div className="level-progress-popover" ref={levelProgressPopover} popover="manual">
-                <table aria-label="Прогресс по уровням">
+                <table aria-label={sectionProgressLabel}>
                   <thead>
                     <tr>
-                      <th scope="col">Уровень</th>
+                      <th scope="col">Раздел</th>
                       <th scope="col">Выучено</th>
                       <th scope="col">Осталось</th>
                       <th scope="col">Всего</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {levelCounts.map(({ level, new_count, active_count, learned_count, total_count }) => (
-                      <tr key={level}>
-                        <th scope="row">{level}</th>
+                    {sectionCounts.map(({ section, label, new_count, active_count, learned_count, total_count }) => (
+                      <tr key={section}>
+                        <th scope="row">{label}</th>
                         <td>{learned_count.toLocaleString('ru-RU')}</td>
                         <RemainingWords activeCount={active_count} newCount={new_count} />
                         <td>{total_count.toLocaleString('ru-RU')}</td>
@@ -316,9 +327,9 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                   <tfoot>
                     <tr>
                       <th scope="row">Итого</th>
-                      <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
-                      <RemainingWords activeCount={levelTotals.active} newCount={levelTotals.newWords} />
-                      <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
+                      <td>{sectionTotals.learned.toLocaleString('ru-RU')}</td>
+                      <RemainingWords activeCount={sectionTotals.active} newCount={sectionTotals.newWords} />
+                      <td>{sectionTotals.total.toLocaleString('ru-RU')}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -376,10 +387,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                     aria-label={searchLabel}
                     placeholder={searchLabel}
                     value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value)
-                      setPage(1)
-                    }}
+                    onChange={(event) => changeCatalog({ search: event.target.value })}
                   />
                   <button
                     type="button"
@@ -393,29 +401,20 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                       label="Раздел"
                       value={section}
                       options={sectionOptions}
-                      onChange={(value) => {
-                        setSection(value)
-                        setPage(1)
-                      }}
+                      onChange={(section) => changeCatalog({ section })}
                     />
                     <CatalogSelect
                       label="Статус"
                       value={status}
                       options={statusOptions}
-                      onChange={(value) => {
-                        setStatus(value)
-                        setPage(1)
-                      }}
+                      onChange={(status) => changeCatalog({ status })}
                     />
                     <div className="catalog-sort">
                       <CatalogSelect
                         label="Сортировка"
                         value={sort}
                         options={sortOptions}
-                        onChange={(value) => {
-                          setSort(value)
-                          setPage(1)
-                        }}
+                        onChange={(sort) => changeCatalog({ sort })}
                       />
                       <button
                         type="button"
@@ -423,10 +422,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                         aria-label={direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
                         title={direction === 'asc' ? 'По возрастанию (ASC)' : 'По убыванию (DESC)'}
                         disabled={!sort}
-                        onClick={() => {
-                          setDirection((current) => current === 'asc' ? 'desc' : 'asc')
-                          setPage(1)
-                        }}
+                        onClick={() => changeCatalog({ direction: direction === 'asc' ? 'desc' : 'asc' })}
                       >
                         <span aria-hidden="true">{direction === 'asc' ? '↑' : '↓'}</span>
                       </button>
@@ -522,9 +518,9 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                     </div>
                     {words.last_page > 1 && (
                       <nav className="catalog-pages" aria-label="Страницы каталога">
-                        <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button>
+                        <button type="button" className="secondary-button" disabled={page <= 1} onClick={() => changeCatalog({ page: page - 1 })}>Назад</button>
                         <span>{words.current_page} из {words.last_page}</span>
-                        <button type="button" className="secondary-button" disabled={page >= words.last_page} onClick={() => setPage(page + 1)}>Дальше</button>
+                        <button type="button" className="secondary-button" disabled={page >= words.last_page} onClick={() => changeCatalog({ page: page + 1 })}>Дальше</button>
                       </nav>
                     )}
                   </>
@@ -543,17 +539,28 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
           <footer className={method === 'manual' ? 'setup-footer setup-footer-catalog' : 'setup-footer'}>
             {method === 'manual' && (
               <div className="setup-preview" aria-live="polite">
-                {totals && (
+                {wordLimitValid && hasStudyMethod && (
                   <>
-                    {studyPoolCount === 0 ? (
-                      <p>Выберите хотя бы одно слово, чтобы начать</p>
-                    ) : wordLimitValid && (
-                      <p className="setup-preview-count">
-                        В подходе — {formatWordCount(studyWordCount, { one: 'слово', few: 'слова', many: 'слов' })}
+                    {preview?.word_count ? (
+                      <>
+                        <p className="setup-preview-count">
+                          В подходе — {formatWordCount(preview.word_count, { one: 'слово', few: 'слова', many: 'слов' })}
+                        </p>
+                        {preview.other_count > 0 && (
+                          <p>{preview.section_count} из {mineOnly ? `«${personalSectionLabel}»` : section} · {preview.other_count} из других разделов</p>
+                        )}
+                        {preview.new_count > 0 && (
+                          <p>Добавим {formatWordCount(preview.new_count, { one: 'новое слово', few: 'новых слова', many: 'новых слов' })}</p>
+                        )}
+                      </>
+                    ) : preview ? (
+                      <p>Нет подходящих слов для подхода. Выберите другой раздел или статус.</p>
+                    ) : currentPreview?.error ? (
+                      <p className="inline-error">
+                        {currentPreview.error} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
                       </p>
-                    )}
-                    {selected.size > 0 && (
-                      <p>Добавим {formatWordCount(selected.size, { one: 'новое слово', few: 'новых слова', many: 'новых слов' })}</p>
+                    ) : (
+                      <p>Подбираем слова…</p>
                     )}
                   </>
                 )}
@@ -582,7 +589,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                 className="primary-button"
                 disabled={!canPrepare}
                 aria-describedby={hasStudyMethod ? undefined : 'study-method-hint'}
-                onClick={() => onPrepare(method === 'manual' ? { ids: [...selected], wordLimit } : { count: amount, section: randomSection, wordLimit })}
+                onClick={() => onPrepare(method === 'manual' ? selection : { count: amount, section: randomSection, wordLimit })}
               >
                 Начать подход
               </button>
