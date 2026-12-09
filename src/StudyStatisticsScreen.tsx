@@ -3,6 +3,7 @@ import { ApiError, catalogLevels, studyStatistics } from './api'
 import type { StudyStatisticsFilters, StudyStatisticsReport, StudyStatisticsWord } from './api'
 import CatalogSelect from './CatalogSelect'
 import StatisticsDynamics from './StatisticsDynamics'
+import { useCompactLayout } from './viewport'
 import './StudyStatistics.css'
 
 const sections = [
@@ -48,7 +49,7 @@ function DateValue({ date, formatter }: { date: string | null; formatter: Intl.D
   return date ? <time dateTime={date}>{formatter.format(new Date(date))}</time> : '—'
 }
 
-function StatisticsSummary({ summary }: { summary: StudyStatisticsReport['summary'] }) {
+function StatisticsSummary({ summary, compact }: { summary: StudyStatisticsReport['summary']; compact: boolean }) {
   return (
     <section className="statistics-section" aria-labelledby="statistics-summary-title">
       <h2 id="statistics-summary-title">Сводка</h2>
@@ -57,7 +58,23 @@ function StatisticsSummary({ summary }: { summary: StudyStatisticsReport['summar
           <div key={key}><dt>{label}</dt><dd>{number.format(summary[key])}</dd></div>
         ))}
       </dl>
-      {summary.sections.length > 0 && (
+      {summary.sections.length > 0 && (compact ? (
+        <details className="statistics-details">
+          <summary>Сводка по разделам</summary>
+          <div className="statistics-compact-rows">
+            {summary.sections.map((item) => (
+              <section key={item.section ?? ''}>
+                <h3>{sectionLabel(item.section)}</h3>
+                <dl className="statistics-compact-metrics">
+                  {summaryLabels.map(([key, label]) => (
+                    <div key={key}><dt>{label}</dt><dd>{number.format(item[key])}</dd></div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+        </details>
+      ) : (
         <div className="catalog-table-scroll statistics-sections" tabIndex={0} role="region" aria-label="Сводка по разделам">
           <table className="catalog-table">
             <thead><tr><th scope="col">Раздел</th>{summaryLabels.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead>
@@ -69,61 +86,101 @@ function StatisticsSummary({ summary }: { summary: StudyStatisticsReport['summar
             ))}</tbody>
           </table>
         </div>
-      )}
+      ))}
     </section>
   )
 }
 
-function StatisticsTable({ words, formatter, loading, onPage }: {
+function WordStatistics({ word, formatter, compact }: { word: StudyStatisticsWord; formatter: Intl.DateTimeFormat; compact?: boolean }) {
+  const name = (
+    <>
+      <span className="catalog-word statistics-line" lang="en">{word.english}</span>
+      <span className="catalog-translation statistics-line">{word.russian}</span>
+      <small className="statistics-line">#{word.id} · {sectionLabel(word.section)}</small>
+    </>
+  )
+  const status = <span className="catalog-status" data-status={word.status}>{word.status === 'learned' ? 'Выучено' : 'В изучении'}</span>
+  const studyDates = (
+    <>
+      <small className="statistics-line">Добавлено <DateValue date={word.added_at} formatter={formatter} /></small>
+      {word.learned_at && <small className="statistics-line">Выучено <DateValue date={word.learned_at} formatter={formatter} /></small>}
+    </>
+  )
+  const shown = number.format(word.shown_count)
+  const presentationDates = (
+    <>
+      <small className="statistics-line">Первый <DateValue date={word.first_shown_at} formatter={formatter} /></small>
+      <small className="statistics-line">Последний <DateValue date={word.last_shown_at} formatter={formatter} /></small>
+      <small className="statistics-line">{daysAgo(word.days_since_last_shown)}</small>
+    </>
+  )
+  const answers = (
+    <>
+      <span className="statistics-line">Верно без подсказки · <b>{number.format(word.correct_count)}</b></span>
+      <span className="statistics-line">Ошибки · <b>{number.format(word.incorrect_count)}</b></span>
+      {word.corrected_count > 0 && <small className="statistics-line">Из них исправлено · {number.format(word.corrected_count)}</small>}
+      <span className="statistics-line">Верно с подсказкой · <b>{number.format(word.hinted_count)}</b></span>
+      <span className="statistics-line">Без ответа · <b>{number.format(word.unanswered_count)}</b></span>
+    </>
+  )
+  const lastReview = <DateValue date={word.last_review_at} formatter={formatter} />
+  const accuracyValue = <strong className="statistics-accuracy">{accuracy(word)}</strong>
+
+  return compact ? (
+    <details className="statistics-word-card" data-word-id={word.id}>
+      <summary>
+        <span className="statistics-word-title">{name}</span>
+        <span className="statistics-word-meta">{status}<small>Показы · {shown}</small></span>
+      </summary>
+      <dl className="statistics-word-details">
+        <div><dt>Изучение</dt><dd>{studyDates}</dd></div>
+        <div><dt>Даты показов</dt><dd>{presentationDates}</dd></div>
+        <div><dt>Ответы за период</dt><dd>{answers}</dd></div>
+        <div><dt>Точность</dt><dd>{accuracyValue}</dd></div>
+        <div><dt>Последнее повторение</dt><dd>{lastReview}</dd></div>
+      </dl>
+    </details>
+  ) : (
+    <tr data-word-id={word.id}>
+      <th scope="row">{name}</th>
+      <td>{status}{studyDates}</td>
+      <td><strong className="statistics-line">{shown}</strong>{presentationDates}</td>
+      <td>{answers}</td>
+      <td>{accuracyValue}</td>
+      <td>{lastReview}</td>
+    </tr>
+  )
+}
+
+function StatisticsTable({ words, formatter, loading, compact, onPage }: {
   words: StudyStatisticsReport['words']
   formatter: Intl.DateTimeFormat
   loading: boolean
+  compact: boolean
   onPage: (page: number) => void
 }) {
   return (
     <section className="statistics-section" aria-labelledby="statistics-words-title" aria-busy={loading}>
       <h2 id="statistics-words-title">Карточки</h2>
-      <div className="catalog-table-scroll statistics-word-scroll" tabIndex={0} role="region" aria-label="Статистика по карточкам">
-        <table className="catalog-table statistics-table">
-          <colgroup><col style={{ width: '21%' }} /><col style={{ width: '16%' }} /><col style={{ width: '18%' }} />
-            <col style={{ width: '19%' }} /><col style={{ width: '13%' }} /><col style={{ width: '13%' }} /></colgroup>
-          <thead><tr>
-            <th scope="col">Карточка</th><th scope="col">Статус</th><th scope="col">Показы</th>
-            <th scope="col">Ответы за период</th><th scope="col">Точность</th><th scope="col">Последнее повторение</th>
-          </tr></thead>
-          <tbody>
-            {words.data.map((word) => (
-              <tr key={word.id} data-word-id={word.id}>
-                <th scope="row">
-                  <span className="catalog-word statistics-line" lang="en">{word.english}</span>
-                  <span className="catalog-translation statistics-line">{word.russian}</span>
-                  <small className="statistics-line">#{word.id} · {sectionLabel(word.section)}</small>
-                </th>
-                <td>
-                  <span className="catalog-status" data-status={word.status}>{word.status === 'learned' ? 'Выучено' : 'В изучении'}</span>
-                  <small className="statistics-line">Добавлено <DateValue date={word.added_at} formatter={formatter} /></small>
-                  {word.learned_at && <small className="statistics-line">Выучено <DateValue date={word.learned_at} formatter={formatter} /></small>}
-                </td>
-                <td>
-                  <strong className="statistics-line">{number.format(word.shown_count)}</strong>
-                  <small className="statistics-line">Первый <DateValue date={word.first_shown_at} formatter={formatter} /></small>
-                  <small className="statistics-line">Последний <DateValue date={word.last_shown_at} formatter={formatter} /></small>
-                  <small className="statistics-line">{daysAgo(word.days_since_last_shown)}</small>
-                </td>
-                <td>
-                  <span className="statistics-line">Верно без подсказки · <b>{number.format(word.correct_count)}</b></span>
-                  <span className="statistics-line">Ошибки · <b>{number.format(word.incorrect_count)}</b></span>
-                  {word.corrected_count > 0 && <small className="statistics-line">Из них исправлено · {number.format(word.corrected_count)}</small>}
-                  <span className="statistics-line">Верно с подсказкой · <b>{number.format(word.hinted_count)}</b></span>
-                  <span className="statistics-line">Без ответа · <b>{number.format(word.unanswered_count)}</b></span>
-                </td>
-                <td className="statistics-accuracy"><strong>{accuracy(word)}</strong></td>
-                <td><DateValue date={word.last_review_at} formatter={formatter} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {compact ? (
+        <div className="statistics-word-list">
+          {words.data.map((word) => <WordStatistics key={word.id} word={word} formatter={formatter} compact />)}
+        </div>
+      ) : (
+        <div className="catalog-table-scroll statistics-word-scroll" tabIndex={0} role="region" aria-label="Статистика по карточкам">
+          <table className="catalog-table statistics-table">
+            <colgroup><col style={{ width: '21%' }} /><col style={{ width: '16%' }} /><col style={{ width: '18%' }} />
+              <col style={{ width: '19%' }} /><col style={{ width: '13%' }} /><col style={{ width: '13%' }} /></colgroup>
+            <thead><tr>
+              <th scope="col">Карточка</th><th scope="col">Статус</th><th scope="col">Показы</th>
+              <th scope="col">Ответы за период</th><th scope="col">Точность</th><th scope="col">Последнее повторение</th>
+            </tr></thead>
+            <tbody>
+              {words.data.map((word) => <WordStatistics key={word.id} word={word} formatter={formatter} />)}
+            </tbody>
+          </table>
+        </div>
+      )}
       {words.last_page > 1 && (
         <nav className="catalog-pages" aria-label="Страницы статистики">
           <button type="button" className="secondary-button" disabled={loading || words.current_page === 1} onClick={() => onPage(words.current_page - 1)}>Назад</button>
@@ -168,6 +225,7 @@ interface Props {
 }
 
 export default function StudyStatisticsScreen({ online, onBack, onSessionExpired }: Props) {
+  const compact = useCompactLayout()
   const title = useRef<HTMLHeadingElement>(null)
   const fromId = useId()
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
@@ -232,12 +290,12 @@ export default function StudyStatisticsScreen({ online, onBack, onSessionExpired
         : current?.error ? <p className="inline-error" role="alert">Не удалось загрузить статистику. <button type="button" className="text-button" onClick={() => setRetry(retry + 1)}>Повторить</button></p>
           : report ? (
             <>
-              <StatisticsSummary summary={report.summary} />
+              <StatisticsSummary summary={report.summary} compact={compact} />
               {report.summary.words ? (
                 <>
-                  <StatisticsDynamics dynamics={report.dynamics} />
+                  <StatisticsDynamics dynamics={report.dynamics} compact={compact} />
                   <DifficultWords difficult={report.difficult} formatter={date} />
-                  <StatisticsTable words={report.words} formatter={date} loading={current === null} onPage={(page) => change({ page })} />
+                  <StatisticsTable words={report.words} formatter={date} loading={current === null} compact={compact} onPage={(page) => change({ page })} />
                 </>
               ) : <p role="status">По выбранным фильтрам нет сохранённых показов.</p>}
             </>

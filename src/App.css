@@ -657,10 +657,12 @@
   overflow-wrap: anywhere;
 }
 
-.choice-idle:not(:disabled):hover {
-  border-color: #a69ce4;
-  background-color: #d8d1fa;
-  color: var(--violet-ink);
+@media (hover: hover) and (pointer: fine) {
+  .choice-idle:not(:disabled):hover {
+    border-color: #a69ce4;
+    background-color: #d8d1fa;
+    color: var(--violet-ink);
+  }
 }
 
 .choice-hint,
@@ -1188,6 +1190,14 @@ span.spelling-slot {
   gap: 10px;
 }
 
+.catalog-filter-toggle {
+  display: none;
+}
+
+.catalog-filter-controls {
+  display: contents;
+}
+
 .catalog-sort {
   display: grid;
   min-width: 0;
@@ -1538,8 +1548,10 @@ span.spelling-slot {
 .catalog-word-menu {
   position: fixed;
   inset: auto;
-  inset-inline-end: clamp(8px, var(--word-menu-right, 8px), calc(100vw - 10.5rem));
   width: 10rem;
+  max-height: var(--popover-space, 100svh);
+  overflow: auto;
+  overscroll-behavior: contain;
   gap: 2px;
   margin: 0;
   padding: 4px;
@@ -1588,10 +1600,6 @@ span.spelling-slot {
   .catalog-action:is([aria-pressed="true"], [aria-expanded="true"]):enabled:hover {
     background: #decef5;
   }
-}
-
-.catalog-no-action {
-  color: var(--muted);
 }
 
 .catalog-pages {

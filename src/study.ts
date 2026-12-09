@@ -139,8 +139,8 @@ export function chooseAnswer(attempt: Attempt, optionId: number): Attempt {
 
   const at = new Date().toISOString()
   if (!presentation.answer) return editPresentation(attempt, { answer: { option_id: optionId, at } })
-  if (selectedOption(presentation) !== card.answer_id && optionId === card.answer_id) {
-    return advance(editPresentation(attempt, { confirmed_at: at }), at)
+  if (!presentation.confirmed_at && selectedOption(presentation) !== card.answer_id && optionId === card.answer_id) {
+    return editPresentation(attempt, { confirmed_at: at })
   }
   return attempt
 }
@@ -150,11 +150,14 @@ export function selectedOption(presentation?: Presentation): number | undefined 
   return answer && 'option_id' in answer ? answer.option_id : undefined
 }
 
-export function stepAfterCorrect(attempt: Attempt): Attempt {
-  if (attempt.phase !== 'active') return attempt
+export function hasAcceptedAnswer(attempt: Attempt): boolean {
+  const presentation = attempt.history.at(-1)
+  if (!presentation?.answer) return false
   const card = attempt.packet.cards[attempt.index]
-  if (selectedOption(attempt.history.at(-1)) !== card.answer_id) return attempt
-  return advance(attempt, new Date().toISOString())
+  if (card.spelling) {
+    return Boolean(attempt.spellingSlots && spellingText(card.spelling, attempt.spellingSlots) === card.word.english)
+  }
+  return Boolean(presentation.confirmed_at) || selectedOption(presentation) === card.answer_id
 }
 
 export function spellingSelection(prompt: SpellingPrompt, placed?: (number | null)[]): (number | null)[] {
@@ -189,22 +192,29 @@ export function moveSpellingTile(attempt: Attempt, tileId: number): Attempt {
   const next = [...placed]
   next[position] = occupied >= 0 ? null : tileId
   const updated = { ...attempt, spellingSlots: next }
-  if (presentation.answer || next.includes(null)) return updated
-
-  return editPresentation(updated, { answer: { tile_ids: next.filter((id) => id !== null), at: new Date().toISOString() } })
-}
-
-export function confirmSpelling(attempt: Attempt): Attempt {
-  const card = attempt.packet.cards[attempt.index]
-  const placed = attempt.spellingSlots
-  const answer = attempt.history.at(-1)?.answer
-  if (attempt.phase !== 'active' || !card.spelling || !placed || !answer || !('tile_ids' in answer)
-    || spellingText(card.spelling, placed) !== card.word.english) return attempt
+  if (next.includes(null)) return updated
 
   const at = new Date().toISOString()
-  const next = spellingText(card.spelling, answer.tile_ids) === card.word.english ? attempt
-    : editPresentation(attempt, { confirmed_at: at, corrected_tiles: placed.filter((id) => id !== null) })
-  return advance(next, at)
+  const tiles = next.filter((id) => id !== null)
+  if (!presentation.answer) return editPresentation(updated, { answer: { tile_ids: tiles, at } })
+  if (spellingText(prompt, next) !== card.word.english) return updated
+  return editPresentation(updated, { confirmed_at: at, corrected_tiles: tiles })
+}
+
+export function stepAfterCorrect(attempt: Attempt): Attempt {
+  if (attempt.phase !== 'active' || !hasAcceptedAnswer(attempt)) return attempt
+  const card = attempt.packet.cards[attempt.index]
+  const placed = attempt.spellingSlots
+  const presentation = attempt.history.at(-1)
+  const answer = presentation?.answer
+  const at = new Date().toISOString()
+
+  // Older saved attempts could have a solved board with confirmation still pending.
+  if (card.spelling && placed && answer && 'tile_ids' in answer && !presentation?.confirmed_at
+    && spellingText(card.spelling, answer.tile_ids) !== card.word.english) {
+    return advance(editPresentation(attempt, { confirmed_at: at, corrected_tiles: placed.filter((id) => id !== null) }), at)
+  }
+  return advance(attempt, at)
 }
 
 export function reveal(attempt: Attempt): Attempt {

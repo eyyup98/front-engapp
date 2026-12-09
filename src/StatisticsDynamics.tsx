@@ -12,7 +12,6 @@ const metrics = [
 ] as const
 
 type Grouping = keyof StudyStatisticsReport['dynamics']
-const pageSize = 14
 const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' })
 
@@ -24,10 +23,11 @@ function dateLabel(date: string, grouping: Grouping, formatter: Intl.DateTimeFor
   return formatter.formatRange(start, end)
 }
 
-export default function StatisticsDynamics({ dynamics }: { dynamics: StudyStatisticsReport['dynamics'] }) {
+export default function StatisticsDynamics({ dynamics, compact }: { dynamics: StudyStatisticsReport['dynamics']; compact: boolean }) {
   const [grouping, setGrouping] = useState<Grouping>('days')
   const [metric, setMetric] = useState<Exclude<keyof StudyStatisticsBucket, 'date'>>('shown')
   const [window, setWindow] = useState(0)
+  const pageSize = compact ? (grouping === 'days' ? 6 : 4) : 14
   const series = dynamics[grouping]
   const last = Math.max(0, Math.ceil(series.length / pageSize) - 1)
   const current = Math.min(window, last)
@@ -75,20 +75,35 @@ export default function StatisticsDynamics({ dynamics }: { dynamics: StudyStatis
       )}
       <details className="statistics-details">
         <summary>Все показатели на графике</summary>
-        <div className="catalog-table-scroll statistics-series-table" tabIndex={0} role="region" aria-label="Показатели динамики">
-          <table className="catalog-table">
-            <thead><tr>
-              <th scope="col">{grouping === 'days' ? 'День' : 'Неделя'}</th>
-              {metrics.map(({ value, label }) => <th scope="col" key={value}>{label}</th>)}
-            </tr></thead>
-            <tbody>{visible.map((bucket) => (
-              <tr key={bucket.date}>
-                <th scope="row"><time dateTime={bucket.date}>{dateLabel(bucket.date, grouping, fullDate)}</time></th>
-                {metrics.map(({ value }) => <td key={value}>{bucket[value].toLocaleString('ru-RU')}</td>)}
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
+        {compact ? (
+          <div className="statistics-compact-rows">
+            {visible.map((bucket) => (
+              <section key={bucket.date}>
+                <h3><time dateTime={bucket.date}>{dateLabel(bucket.date, grouping, fullDate)}</time></h3>
+                <dl className="statistics-compact-metrics">
+                  {metrics.map(({ value, label }) => (
+                    <div key={value}><dt>{label}</dt><dd>{bucket[value].toLocaleString('ru-RU')}</dd></div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="catalog-table-scroll statistics-series-table" tabIndex={0} role="region" aria-label="Показатели динамики">
+            <table className="catalog-table">
+              <thead><tr>
+                <th scope="col">{grouping === 'days' ? 'День' : 'Неделя'}</th>
+                {metrics.map(({ value, label }) => <th scope="col" key={value}>{label}</th>)}
+              </tr></thead>
+              <tbody>{visible.map((bucket) => (
+                <tr key={bucket.date}>
+                  <th scope="row"><time dateTime={bucket.date}>{dateLabel(bucket.date, grouping, fullDate)}</time></th>
+                  {metrics.map(({ value }) => <td key={value}>{bucket[value].toLocaleString('ru-RU')}</td>)}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
       </details>
     </section>
   )

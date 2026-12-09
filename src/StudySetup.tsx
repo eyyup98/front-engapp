@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, catalog, catalogLevels, relearnWord, studyTotals } from './api'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ApiError, catalog, catalogLevels, setStudyWordStatus, studyTotals } from './api'
 import type { CatalogPage, CatalogSection, CatalogSort, CatalogStatus, CatalogWord, DeletedPersonalWord, PersonalWordResult, SortDirection, StudyProgress, StudyTotals, WordSelection } from './api'
 import CatalogSelect from './CatalogSelect'
 import PersonalWordDialog from './PersonalWordDialog'
@@ -80,12 +80,15 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   const [status, setStatus] = useState<CatalogStatus | ''>('')
   const [sort, setSort] = useState<CatalogSort | ''>('')
   const [direction, setDirection] = useState<SortDirection>('asc')
+  const [filterControlsOpen, setFilterControlsOpen] = useState(false)
+  const filterControlsId = useId()
   const [page, setPage] = useState(1)
   const [catalogResult, setCatalogResult] = useState<{ key: string; words?: CatalogPage; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
-  const [relearningWordId, setRelearningWordId] = useState<number | null>(null)
-  const [relearnError, setRelearnError] = useState('')
+  const [changingStatusWordId, setChangingStatusWordId] = useState<number | null>(null)
+  const [wordStatusError, setWordStatusError] = useState('')
+  const pendingStatusChange = useRef(false)
   const [personalAction, setPersonalAction] = useState<PersonalWordAction | null>(null)
   const [studySettingsOpen, setStudySettingsOpen] = useState(false)
   const [statisticsOpen, setStatisticsOpen] = useState(false)
@@ -201,19 +204,23 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     onPersonalWordDeleted(word.english)
   }
 
-  async function returnToLearning(wordId: number) {
-    if (relearningWordId !== null) return
-    setRelearningWordId(wordId)
-    setRelearnError('')
+  async function changeWordStatus(wordId: number, nextStatus: Exclude<CatalogStatus, 'new'>) {
+    if (pendingStatusChange.current) return
+    pendingStatusChange.current = true
+    setChangingStatusWordId(wordId)
+    setWordStatusError('')
     try {
-      const progress = await relearnWord(wordId)
+      const progress = await setStudyWordStatus(wordId, nextStatus)
       updateCatalogWord(wordId, (word) => ({ ...word, status: progress.status }))
       refreshProgress(progress, wordId)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
-      else setRelearnError('Не удалось вернуть слово в изучение. Повторите попытку.')
+      else setWordStatusError(nextStatus === 'learned'
+        ? 'Не удалось отметить слово выученным. Повторите попытку.'
+        : 'Не удалось вернуть слово в изучение. Повторите попытку.')
     } finally {
-      setRelearningWordId(null)
+      pendingStatusChange.current = false
+      setChangingStatusWordId(null)
     }
   }
 
@@ -233,7 +240,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   const amount = method === 'manual' ? selected.size : Number(count)
   const hasStudyMethod = studySettings.methods.length > 0
   const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
-  const canPrepare = online && hasStudyMethod && relearningWordId === null && totals !== null && wordLimitValid
+  const canPrepare = online && hasStudyMethod && changingStatusWordId === null && totals !== null && wordLimitValid
     && isValidWordCount(amount) && (amount > 0 || totals.active_count > 0)
   const studyPoolCount = (totals?.active_count ?? 0) + selected.size
   const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
@@ -268,6 +275,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                     <tr>
                       <th scope="col">Уровень</th>
                       <th scope="col">Выучено</th>
+                      <th scope="col">Осталось</th>
                       <th scope="col">Всего</th>
                     </tr>
                   </thead>
@@ -276,6 +284,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                       <tr key={level}>
                         <th scope="row">{level}</th>
                         <td>{learned_count.toLocaleString('ru-RU')}</td>
+                        <td>{(total_count - learned_count).toLocaleString('ru-RU')}</td>
                         <td>{total_count.toLocaleString('ru-RU')}</td>
                       </tr>
                     ))}
@@ -284,6 +293,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                     <tr>
                       <th scope="row">Итого</th>
                       <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
+                      <td>{(levelTotals.total - levelTotals.learned).toLocaleString('ru-RU')}</td>
                       <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
                     </tr>
                   </tfoot>
@@ -299,7 +309,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
             type="button"
             className="secondary-button add-personal-word"
             aria-haspopup="dialog"
-            disabled={!online || relearningWordId !== null}
+            disabled={!online || changingStatusWordId !== null}
             onClick={() => openPersonalDialog({ kind: 'add' })}
           >
             <span aria-hidden="true">+</span> Добавить своё
@@ -352,47 +362,56 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                       setPage(1)
                     }}
                   />
-                  <CatalogSelect
-                    label="Раздел"
-                    value={section}
-                    options={sectionOptions}
-                    onChange={(value) => {
-                      setSection(value)
-                      setPage(1)
-                    }}
-                  />
-                  <CatalogSelect
-                    label="Статус"
-                    value={status}
-                    options={statusOptions}
-                    onChange={(value) => {
-                      setStatus(value)
-                      setPage(1)
-                    }}
-                  />
-                  <div className="catalog-sort">
+                  <button
+                    type="button"
+                    className="secondary-button catalog-filter-toggle"
+                    aria-controls={filterControlsId}
+                    aria-expanded={filterControlsOpen}
+                    onClick={() => setFilterControlsOpen((open) => !open)}
+                  >Фильтры и сортировка</button>
+                  <div className="catalog-filter-controls" id={filterControlsId}>
                     <CatalogSelect
-                      label="Сортировка"
-                      value={sort}
-                      options={sortOptions}
+                      label="Раздел"
+                      value={section}
+                      options={sectionOptions}
                       onChange={(value) => {
-                        setSort(value)
+                        setSection(value)
                         setPage(1)
                       }}
                     />
-                    <button
-                      type="button"
-                      className="catalog-sort-direction"
-                      aria-label={direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
-                      title={direction === 'asc' ? 'По возрастанию (ASC)' : 'По убыванию (DESC)'}
-                      disabled={!sort}
-                      onClick={() => {
-                        setDirection((current) => current === 'asc' ? 'desc' : 'asc')
+                    <CatalogSelect
+                      label="Статус"
+                      value={status}
+                      options={statusOptions}
+                      onChange={(value) => {
+                        setStatus(value)
                         setPage(1)
                       }}
-                    >
-                      <span aria-hidden="true">{direction === 'asc' ? '↑' : '↓'}</span>
-                    </button>
+                    />
+                    <div className="catalog-sort">
+                      <CatalogSelect
+                        label="Сортировка"
+                        value={sort}
+                        options={sortOptions}
+                        onChange={(value) => {
+                          setSort(value)
+                          setPage(1)
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="catalog-sort-direction"
+                        aria-label={direction === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
+                        title={direction === 'asc' ? 'По возрастанию (ASC)' : 'По убыванию (DESC)'}
+                        disabled={!sort}
+                        onClick={() => {
+                          setDirection((current) => current === 'asc' ? 'desc' : 'asc')
+                          setPage(1)
+                        }}
+                      >
+                        <span aria-hidden="true">{direction === 'asc' ? '↑' : '↓'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -400,15 +419,15 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
 
             {method === 'manual' ? (
               <div className="catalog">
-                {relearnError && <div className="inline-error" role="alert">{relearnError}</div>}
+                {wordStatusError && <div className="inline-error" role="alert">{wordStatusError}</div>}
                 {!currentCatalog ? <p role="status">Загружаем каталог…</p> : catalogError ? (
                   <div className="inline-error" role="alert">
                     {catalogError} <button type="button" className="text-button" onClick={() => setRefresh(refresh + 1)}>Повторить</button>
                   </div>
                 ) : words && words.data.length > 0 ? (
                   <>
-                    <div className="catalog-table-scroll" tabIndex={0} role="region" aria-label="Каталог слов">
-                      <table className="catalog-table">
+                    <div className="catalog-table-scroll study-catalog-results" tabIndex={0} role="region" aria-label="Каталог слов">
+                      <table className="catalog-table study-catalog-table" role="table">
                         <colgroup>
                           <col className="catalog-word-column" />
                           <col />
@@ -416,29 +435,32 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                           <col className="catalog-status-column" />
                           <col className="catalog-action-column" />
                         </colgroup>
-                        <thead>
-                          <tr>
-                            <th scope="col">Слово</th>
-                            <th scope="col">Перевод</th>
-                            <th scope="col">Раздел</th>
-                            <th scope="col">Статус</th>
-                            <th scope="col">Действие</th>
+                        <thead role="rowgroup">
+                          <tr role="row">
+                            <th scope="col" role="columnheader">Слово</th>
+                            <th scope="col" role="columnheader">Перевод</th>
+                            <th scope="col" role="columnheader">Раздел</th>
+                            <th scope="col" role="columnheader">Статус</th>
+                            <th scope="col" role="columnheader">Действие</th>
                           </tr>
                         </thead>
-                        <tbody>
+                        <tbody role="rowgroup">
                           {words.data.map((word) => {
                             const isSelected = selected.has(word.id)
                             const selectionLabel = isSelected ? 'Выбрано' : 'Выбрать'
-                            const relearnLabel = relearningWordId === word.id ? 'Возвращаем…' : 'Учить заново'
+                            const learned = word.status === 'learned'
+                            const statusLabel = changingStatusWordId === word.id
+                              ? (learned ? 'Возвращаем…' : 'Отмечаем…')
+                              : (learned ? 'Учить заново' : 'Выучил')
                             return (
-                              <tr key={word.id}>
-                                <th scope="row" className="catalog-word" lang="en">{word.english}</th>
-                                <td className="catalog-translation">{word.russian}</td>
-                                <td className="catalog-section">{word.is_personal ? personalSectionLabel : word.level ?? '—'}</td>
-                                <td>
+                              <tr key={word.id} role="row">
+                                <th scope="row" role="rowheader" className="catalog-word" lang="en">{word.english}</th>
+                                <td role="cell" className="catalog-translation">{word.russian}</td>
+                                <td role="cell" className="catalog-section">{word.is_personal ? personalSectionLabel : word.level ?? '—'}</td>
+                                <td role="cell" className="catalog-status-cell">
                                   <span className="catalog-status" data-status={word.status}>{statusLabels[word.status]}</span>
                                 </td>
-                                <td>
+                                <td role="cell" className="catalog-action-cell">
                                   <div className="catalog-row-actions">
                                     {word.status === 'new' ? (
                                       <button
@@ -451,22 +473,22 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                                         <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>
                                         {selectionLabel}
                                       </button>
-                                    ) : word.status === 'learned' ? (
+                                    ) : (
                                       <button
                                         type="button"
                                         className="text-button catalog-action"
-                                        aria-label={`${relearnLabel} ${word.english}`}
-                                        disabled={relearningWordId !== null}
-                                        onClick={() => void returnToLearning(word.id)}
+                                        aria-label={`${statusLabel} ${word.english}`}
+                                        disabled={changingStatusWordId !== null}
+                                        onClick={() => void changeWordStatus(word.id, learned ? 'learning' : 'learned')}
                                       >
-                                        <span aria-hidden="true">↻</span>
-                                        {relearnLabel}
+                                        <span aria-hidden="true">{learned ? '↻' : '✓'}</span>
+                                        {statusLabel}
                                       </button>
-                                    ) : !word.is_personal && <span className="catalog-no-action">—</span>}
+                                    )}
                                     {word.is_personal && (
                                       <PersonalWordMenu
                                         english={word.english}
-                                        disabled={relearningWordId !== null}
+                                        disabled={changingStatusWordId !== null}
                                         onEdit={() => openPersonalDialog({ kind: 'edit', word })}
                                         onDelete={() => openPersonalDialog({ kind: 'delete', word })}
                                       />

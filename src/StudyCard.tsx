@@ -1,15 +1,19 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import Pronunciation from './Pronunciation'
+import { usePronunciation } from './usePronunciation'
+import type { PlayAnswer } from './usePronunciation'
 import { SpellingAnswer, SpellingTiles } from './SpellingBoard'
-import { cardTotal, selectedOption, spellingSelection, spellingText } from './study'
+import { cardTotal, hasAcceptedAnswer, selectedOption, spellingSelection, spellingText } from './study'
 import type { Attempt, WordAction } from './study'
+import { useCompactLayout } from './viewport'
 
 interface Props {
   attempt: Attempt
   busy: boolean
   learnedFeedbackRevision: number | null
-  onAnswer: (id: number) => void
-  onSpellingTile: (id: number) => void
+  onAnswer: (id: number, play?: PlayAnswer) => void
+  onSpellingTile: (id: number, play: PlayAnswer) => void
+  onAdvance: (attempt: Attempt) => void
   onAccent: (accent: string) => void
   onReveal: () => void
   onStatus: (type: WordAction) => void
@@ -52,7 +56,8 @@ function fitPrompt(heading: HTMLHeadingElement, width: number) {
   }
 }
 
-export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onSpellingTile, onAccent, onReveal, onStatus, onPause }: Props) {
+export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAnswer, onSpellingTile, onAdvance, onAccent, onReveal, onStatus, onPause }: Props) {
+  const compact = useCompactLayout()
   const card = attempt.packet.cards[attempt.index]
   const prompt = useRef<HTMLHeadingElement>(null)
   const displayedCard = useRef(card)
@@ -64,13 +69,31 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
   const spelling = card.spelling
   const placed = spelling ? spellingSelection(spelling, attempt.spellingSlots) : []
   const assembled = spelling ? spellingText(spelling, placed) : null
-  const correct = spelling ? assembled === card.word.english : firstAnswer === card.answer_id
-  const wrong = spelling ? assembled !== null && !correct : firstAnswer !== undefined && !correct
+  const correct = hasAcceptedAnswer(attempt)
+  const wrong = spelling ? assembled !== null && !correct : firstAnswer !== undefined && firstAnswer !== card.answer_id
   const spellingCorrect = spelling && correct
   const feedback = spellingCorrect ? 'Слово составлено верно' : learnedFeedbackRevision !== null ? 'Слово выучено' : null
   const englishPrompt = card.direction === 'en_ru'
   const action = card.kind === 'learning' ? 'learned' : 'relearn'
   const preferred = attempt.accent ?? attempt.packet.accent ?? 'en-GB'
+  const player = usePronunciation(card, preferred, listening && !correct)
+  const answerBusy = busy || !player.ready
+  const audioControls = <Pronunciation player={player} listening={listening} disabled={busy || correct} onAccent={onAccent} />
+  const useTile = (id: number) => onSpellingTile(id, player.playAnswer)
+
+  useEffect(() => {
+    if (!correct || busy || player.playingAnswer) return
+
+    const feedbackDelay = spelling ? 1000 : (presentation?.confirmed_at ? 0 : 420)
+    const answerAt = Date.parse(presentation?.confirmed_at ?? presentation?.answer?.at ?? '')
+    const elapsed = Number.isFinite(answerAt) ? Math.max(0, Date.now() - answerAt) : 0
+    const timer = window.setTimeout(() => onAdvance(attempt), Math.max(0, feedbackDelay - elapsed))
+    return () => window.clearTimeout(timer)
+  }, [attempt, busy, correct, onAdvance, player.playingAnswer, presentation, spelling])
+
+  useLayoutEffect(() => {
+    if (compact) window.scrollTo(0, 0)
+  }, [card.id, compact])
 
   useLayoutEffect(() => {
     const heading = prompt.current
@@ -126,9 +149,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
         </button>
         <article className={listening ? 'flashcard flashcard-listening' : 'flashcard'}
           aria-label={listening ? 'Аудирование' : spelling ? 'Составление слова' : card.kind === 'review' ? 'Повторение' : 'Карточка'}>
-          {listening ? (
-            <Pronunciation key={card.id} word={card.word} preferred={preferred} onAccent={onAccent} autoPlay />
-          ) : (
+          {listening ? audioControls : (
             <>
               {card.kind === 'review' && <span className="review-label">Повторение</span>}
               <h1
@@ -136,19 +157,19 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
                 className="card-prompt"
                 lang={englishPrompt ? 'en' : 'ru'}
                 data-phrase={/\S\s+\S/.test(card.prompt)}
-                data-answer-correct={(!spelling && correct) || undefined}
+                data-answer-correct={(!spelling && correct && !player.playingAnswer) || undefined}
               >
                 {card.prompt}
               </h1>
               {spelling && (
                 <SpellingAnswer prompt={spelling} placed={placed} text={assembled} correct={correct}
-                  busy={busy} onTile={onSpellingTile} />
+                  busy={answerBusy} onTile={useTile} />
               )}
               {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
               {(englishPrompt || revealed) && (
                 <>
                   {card.word.ipa && <p className="card-ipa" lang="en">{card.word.ipa}</p>}
-                  <Pronunciation key={card.id} word={card.word} preferred={preferred} onAccent={onAccent} />
+                  {audioControls}
                 </>
               )}
             </>
@@ -158,6 +179,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
               <span>✓</span> {feedback}
             </div>
           )}
+          <audio ref={player.audio} src={player.track?.src} preload="auto" />
         </article>
         <button type="button" className="side-action hint-action" disabled={busy || revealed || correct} onClick={onReveal}>
           <span aria-hidden="true">◐</span>
@@ -166,7 +188,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
       </div>
 
       {spelling ? (
-        <SpellingTiles prompt={spelling} placed={placed} busy={busy} onTile={onSpellingTile} />
+        <SpellingTiles prompt={spelling} placed={placed} busy={answerBusy} onTile={useTile} />
       ) : (
         <div className="choices" role="group" aria-label="Варианты ответа" lang={englishPrompt ? 'ru' : 'en'}>
           {card.options.map((option) => {
@@ -179,8 +201,8 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
                 key={option.id}
                 className={`choice choice-${state}`}
                 type="button"
-                disabled={busy || correct || (wrong && !rightOption)}
-                onClick={() => onAnswer(option.id)}
+                disabled={answerBusy || correct || (wrong && !rightOption)}
+                onClick={() => onAnswer(option.id, listening ? undefined : player.playAnswer)}
               >
                 {option.text}
               </button>
@@ -195,7 +217,10 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
       <p className="sr-only" role="status">{feedback ? `${feedback}.` : ''}</p>
       <footer className="study-footer">
         <span>Задание {attempt.history.length} из {cardTotal(attempt)}</span>
-        <button type="button" className="pause-button" disabled={busy} onClick={onPause}>
+        <button type="button" className="pause-button" disabled={busy} onClick={() => {
+          player.stop()
+          onPause()
+        }}>
           <span className="pause-icon" aria-hidden="true" />
           Приостановить
         </button>

@@ -6,13 +6,16 @@ import {
   AttemptChanged, cacheApplication, cacheRecordings, missingListeningAudio, readAttempt, readIdentity, registerStudyWorker,
   removeAttempt, saveAttempt, writeIdentity,
 } from './offline'
-import { changeWordStatus, chooseAnswer, confirmSpelling, defaultStudySettings, finish, moveSpellingTile, reveal, selectedOption, spellingText, start, stepAfterCorrect, summarize } from './study'
+import { changeWordStatus, chooseAnswer, defaultStudySettings, finish, hasAcceptedAnswer, moveSpellingTile, reveal, start, stepAfterCorrect, summarize } from './study'
 import type { Attempt, StudySettings } from './study'
+import type { PlayAnswer } from './usePronunciation'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
 import EnglishGalaxySyncDialog from './EnglishGalaxySyncDialog'
 import { readWordLimit, saveWordLimit } from './wordLimit'
+import { useVisualViewport } from './viewport'
 import './App.css'
+import './Mobile.css'
 
 interface Plan {
   selection: WordSelection
@@ -123,6 +126,7 @@ function CompletionStatus({ busy, online, confirmed, syncError, onRetry }: Compl
 }
 
 export default function App() {
+  useVisualViewport()
   const [user, setUser] = useState<User | null>(null)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [wordLimitInput, setWordLimitInput] = useState(readWordLimit)
@@ -248,20 +252,10 @@ export default function App() {
     setAttempt(null)
   }, [])
 
-  useEffect(() => {
-    if (busy || needsLogin || attempt?.phase !== 'active') return
-    const current = attempt.packet.cards[attempt.index]
-    const correct = current.spelling
-      ? attempt.spellingSlots && spellingText(current.spelling, attempt.spellingSlots) === current.word.english
-      : selectedOption(attempt.history.at(-1)) === current.answer_id
-    if (!correct) return
-
-    const timer = window.setTimeout(() => {
-      const next = current.spelling ? confirmSpelling(attempt) : stepAfterCorrect(attempt)
-      if (next !== attempt) void run(async () => { await persist(attempt, next) })
-    }, current.spelling ? 1000 : 420)
-    return () => window.clearTimeout(timer)
-  }, [attempt, busy, needsLogin, persist, run])
+  const advanceAfterAnswer = useCallback((previous: Attempt) => {
+    const next = stepAfterCorrect(previous)
+    if (next !== previous) void run(async () => { await persist(previous, next) })
+  }, [persist, run])
 
   useEffect(() => {
     const completion = attempt?.completion
@@ -399,15 +393,22 @@ export default function App() {
     })
   }
 
-  function update(updateAttempt: (previous: Attempt) => Attempt, showLearnedFeedback = false) {
+  function update(updateAttempt: (previous: Attempt) => Attempt, options: { showLearnedFeedback?: boolean; playAnswer?: PlayAnswer } = {}) {
     if (!attempt || lock.current) return
     const next = updateAttempt(attempt)
     if (next === attempt) return
 
     void run(async () => {
-      const saved = await persist(attempt, next)
-      if (showLearnedFeedback && saved.phase === 'active') {
-        setLearnedFeedback({ packetId: saved.packet.id, revision: saved.revision })
+      // Start playback inside the answer's click handler, before IndexedDB yields.
+      const cancelAudio = options.playAnswer && hasAcceptedAnswer(next) ? options.playAnswer() : undefined
+      try {
+        const saved = await persist(attempt, next)
+        if (options.showLearnedFeedback && saved.phase === 'active') {
+          setLearnedFeedback({ packetId: saved.packet.id, revision: saved.revision })
+        }
+      } catch (failure) {
+        cancelAudio?.()
+        throw failure
       }
     })
   }
@@ -504,11 +505,12 @@ export default function App() {
               attempt={attempt}
               busy={busy}
               learnedFeedbackRevision={learnedFeedback?.packetId === attempt.packet.id ? learnedFeedback.revision : null}
-              onAnswer={(id) => update((previous) => chooseAnswer(previous, id))}
-              onSpellingTile={(id) => update((previous) => moveSpellingTile(previous, id))}
+              onAnswer={(id, playAnswer) => update((previous) => chooseAnswer(previous, id), { playAnswer })}
+              onSpellingTile={(id, playAnswer) => update((previous) => moveSpellingTile(previous, id), { playAnswer })}
+              onAdvance={advanceAfterAnswer}
               onAccent={(accent) => update((previous) => ({ ...previous, accent }))}
               onReveal={() => update(reveal)}
-              onStatus={(type) => update((previous) => changeWordStatus(previous, type), type === 'learned')}
+              onStatus={(type) => update((previous) => changeWordStatus(previous, type), { showLearnedFeedback: type === 'learned' })}
               onPause={() => update((previous) => ({ ...previous, phase: 'paused' }))}
             />
           ) : attempt.phase === 'paused' ? (

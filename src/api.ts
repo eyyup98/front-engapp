@@ -225,9 +225,10 @@ export const updatePersonalWord = (wordId: number, input: PersonalWordInput) => 
 
 export const deletePersonalWord = (wordId: number) => write<DeletedPersonalWord>('DELETE', `/personal-words/${wordId}`)
 
-export const relearnWord = (wordId: number) => (
-  post<StudyTotals & { word_id: number; status: 'learning' }>(`/study-words/${wordId}/relearn`, '{}')
-)
+export function setStudyWordStatus(wordId: number, status: Exclude<CatalogStatus, 'new'>) {
+  const action = status === 'learned' ? 'learn' : 'relearn'
+  return post<StudyTotals & { word_id: number; status: typeof status }>(`/study-words/${wordId}/${action}`, '{}')
+}
 
 export const saveStudySettings = (settings: StudySettings) => (
   write<{ study_settings: StudySettings }>('PATCH', '/study-settings', JSON.stringify(settings))
