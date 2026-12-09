@@ -22,7 +22,7 @@ export default function PersonalWordDialog({ action, online, onClose, onSessionE
   const word = action.kind === 'add' ? undefined : action.word
   const deleting = action.kind === 'delete'
   const title = deleting ? 'Удалить карточку?' : action.kind === 'edit' ? 'Редактировать карточку' : 'Добавить своё'
-  const submitLabel = deleting ? 'Удалить' : action.kind === 'edit' ? 'Сохранить' : 'Добавить в изучение'
+  const submitLabel = deleting ? 'Удалить' : 'Сохранить'
 
   useLayoutEffect(() => {
     const element = dialog.current

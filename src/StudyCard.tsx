@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 import Pronunciation from './Pronunciation'
 import { usePronunciation } from './usePronunciation'
 import type { PlayAnswer } from './usePronunciation'
+import { useSpellingInteraction } from './useSpellingInteraction'
 import { SpellingAnswer, SpellingTiles } from './SpellingBoard'
 import { cardTotal, hasAcceptedAnswer, selectedOption, spellingSelection, spellingText } from './study'
 import type { Attempt, WordAction } from './study'
@@ -11,8 +12,8 @@ interface Props {
   attempt: Attempt
   busy: boolean
   learnedFeedbackRevision: number | null
-  onAnswer: (id: number, play?: PlayAnswer) => void
-  onSpellingTile: (id: number, play: PlayAnswer) => void
+  onAnswer: (id: number, play: PlayAnswer) => void
+  onSpellingTile: (id: number, play: PlayAnswer, target?: number) => void
   onAdvance: (attempt: Attempt) => void
   onAccent: (accent: string) => void
   onReveal: () => void
@@ -61,6 +62,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
   const card = attempt.packet.cards[attempt.index]
   const prompt = useRef<HTMLHeadingElement>(null)
   const displayedCard = useRef(card)
+  const successShownAt = useRef(0)
   const presentation = attempt.history.at(-1)
   const previousPresentation = attempt.history.at(-2)
   const revealed = Boolean(presentation?.revealed_at)
@@ -70,26 +72,35 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
   const placed = spelling ? spellingSelection(spelling, attempt.spellingSlots) : []
   const assembled = spelling ? spellingText(spelling, placed) : null
   const correct = hasAcceptedAnswer(attempt)
-  const wrong = spelling ? assembled !== null && !correct : firstAnswer !== undefined && firstAnswer !== card.answer_id
-  const spellingCorrect = spelling && correct
-  const feedback = spellingCorrect ? 'Слово составлено верно' : learnedFeedbackRevision !== null ? 'Слово выучено' : null
+  const wrong = !correct && (spelling ? assembled !== null : firstAnswer !== undefined && firstAnswer !== card.answer_id)
+  const answerFeedback = spelling ? 'Слово составлено верно' : 'Верно'
+  const feedback = correct ? answerFeedback
+    : wrong ? 'Неверно'
+      : learnedFeedbackRevision === attempt.revision ? 'Слово выучено' : null
+  const feedbackKey = wrong ? `error-${card.id}-${firstAnswer ?? placed.join(',')}`
+    : correct ? `answer-${card.id}` : learnedFeedbackRevision
   const englishPrompt = card.direction === 'en_ru'
   const action = card.kind === 'learning' ? 'learned' : 'relearn'
   const preferred = attempt.accent ?? attempt.packet.accent ?? 'en-GB'
   const player = usePronunciation(card, preferred, listening && !correct)
   const answerBusy = busy || !player.ready
   const audioControls = <Pronunciation player={player} listening={listening} disabled={busy || correct} onAccent={onAccent} />
-  const useTile = (id: number) => onSpellingTile(id, player.playAnswer)
+  const spellingBusy = answerBusy || correct
+  const spellingInteraction = useSpellingInteraction(card.id, !spelling || spellingBusy,
+    (id, target) => onSpellingTile(id, player.playAnswer, target))
+
+  useLayoutEffect(() => {
+    if (correct) successShownAt.current = performance.now()
+  }, [card.id, correct])
 
   useEffect(() => {
     if (!correct || busy || player.playingAnswer) return
 
-    const feedbackDelay = spelling ? 1000 : (presentation?.confirmed_at ? 0 : 420)
-    const answerAt = Date.parse(presentation?.confirmed_at ?? presentation?.answer?.at ?? '')
-    const elapsed = Number.isFinite(answerAt) ? Math.max(0, Date.now() - answerAt) : 0
+    const feedbackDelay = spelling ? 1000 : 500
+    const elapsed = performance.now() - successShownAt.current
     const timer = window.setTimeout(() => onAdvance(attempt), Math.max(0, feedbackDelay - elapsed))
     return () => window.clearTimeout(timer)
-  }, [attempt, busy, correct, onAdvance, player.playingAnswer, presentation, spelling])
+  }, [attempt, busy, correct, onAdvance, player.playingAnswer, spelling])
 
   useLayoutEffect(() => {
     if (compact) window.scrollTo(0, 0)
@@ -148,7 +159,14 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
           {action === 'learned' ? 'Выучил слово' : 'Учить заново'}
         </button>
         <article className={listening ? 'flashcard flashcard-listening' : 'flashcard'}
+          data-answer-error={wrong || undefined}
           aria-label={listening ? 'Аудирование' : spelling ? 'Составление слова' : card.kind === 'review' ? 'Повторение' : 'Карточка'}>
+          {feedback && (
+            <Fragment key={feedbackKey}>
+              <span className="study-feedback-glow" aria-hidden="true" />
+              <div className="study-feedback" aria-hidden="true"><span>{wrong ? '×' : '✓'}</span> {feedback}</div>
+            </Fragment>
+          )}
           {listening ? audioControls : (
             <>
               {card.kind === 'review' && <span className="review-label">Повторение</span>}
@@ -163,9 +181,13 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
               </h1>
               {spelling && (
                 <SpellingAnswer prompt={spelling} placed={placed} text={assembled} correct={correct}
-                  busy={answerBusy} onTile={useTile} />
+                  busy={spellingBusy} interaction={spellingInteraction} />
               )}
-              {revealed && <p className="revealed-word" lang={englishPrompt ? 'ru' : 'en'}>{englishPrompt ? card.word.russian : card.word.english}</p>}
+              {revealed && (
+                <p className="revealed-word" data-hint={Boolean(spelling && !correct) || undefined} lang={englishPrompt ? 'ru' : 'en'}>
+                  {englishPrompt ? card.word.russian : card.word.english}
+                </p>
+              )}
               {(englishPrompt || revealed) && (
                 <>
                   {card.word.ipa && <p className="card-ipa" lang="en">{card.word.ipa}</p>}
@@ -173,11 +195,6 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
                 </>
               )}
             </>
-          )}
-          {feedback && (
-            <div key={spellingCorrect ? `spelling-${card.id}` : learnedFeedbackRevision} className="study-feedback" aria-hidden="true">
-              <span>✓</span> {feedback}
-            </div>
           )}
           <audio ref={player.audio} preload="auto" />
         </article>
@@ -188,9 +205,9 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
       </div>
 
       {spelling ? (
-        <SpellingTiles prompt={spelling} placed={placed} busy={answerBusy} onTile={useTile} />
+        <SpellingTiles prompt={spelling} placed={placed} busy={spellingBusy} interaction={spellingInteraction} />
       ) : (
-        <div className="choices" role="group" aria-label="Варианты ответа" lang={englishPrompt ? 'ru' : 'en'}>
+        <div className="choices" key={card.id} role="group" aria-label="Варианты ответа" lang={englishPrompt ? 'ru' : 'en'}>
           {card.options.map((option) => {
             const rightOption = option.id === card.answer_id
             const state = rightOption && correct ? 'correct'
@@ -202,10 +219,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
                 className={`choice choice-${state}`}
                 type="button"
                 disabled={answerBusy || correct || (wrong && !rightOption)}
-                onClick={() => {
-                  if (listening && rightOption) player.cancelAutoplay()
-                  onAnswer(option.id, listening ? undefined : player.playAnswer)
-                }}
+                onClick={() => onAnswer(option.id, player.playAnswer)}
               >
                 {option.text}
               </button>
@@ -215,9 +229,9 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
       )}
 
       <p className="sr-only" role="status">
-        {correct && !spelling ? 'Верно.' : wrong ? spelling ? 'Неверно. Верните буквы и попробуйте ещё раз.' : 'Неверно. Выберите подсвеченный правильный вариант.' : ''}
+        {wrong ? spelling ? 'Неверно. Переставьте буквы и попробуйте ещё раз.' : 'Неверно. Выберите подсвеченный правильный вариант.'
+          : feedback ? `${feedback}.` : ''}
       </p>
-      <p className="sr-only" role="status">{feedback ? `${feedback}.` : ''}</p>
       <footer className="study-footer">
         <span>Задание {attempt.history.length} из {cardTotal(attempt)}</span>
         <button type="button" className="pause-button" disabled={busy} onClick={() => {

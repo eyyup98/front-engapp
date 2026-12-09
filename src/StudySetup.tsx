@@ -58,7 +58,23 @@ function readRandomWordCount() {
   }
 }
 
+function RemainingWords({ activeCount, newCount }: { activeCount: number; newCount: number }) {
+  const remaining = activeCount + newCount
+  const newLabel = wordPluralRules.select(newCount) === 'one' ? 'новое' : 'новых'
+  return (
+    <td>
+      {remaining.toLocaleString('ru-RU')}
+      {remaining > 0 && (
+        <small className="level-progress-breakdown">
+          {activeCount.toLocaleString('ru-RU')}&nbsp;в&nbsp;изучении ·&nbsp;{newCount.toLocaleString('ru-RU')}&nbsp;{newLabel}
+        </small>
+      )}
+    </td>
+  )
+}
+
 interface Props {
+  userId: number
   online: boolean
   catalogRevision: number
   studySettings: StudySettings
@@ -67,10 +83,10 @@ interface Props {
   onWordLimitChange: (input: string) => void
   onPrepare: (selection: WordSelection) => void
   onSessionExpired: () => void
-  onPersonalWordDeleted: (english: string) => void
+  onWordNotice: (english: string, detail: string) => void
 }
 
-export default function StudySetup({ online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onPersonalWordDeleted }: Props) {
+export default function StudySetup({ userId, online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onWordNotice }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
   const [selected, setSelected] = useState(new Set<number>())
   const [count, setCount] = useState(readRandomWordCount)
@@ -93,7 +109,6 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   const [studySettingsOpen, setStudySettingsOpen] = useState(false)
   const [statisticsOpen, setStatisticsOpen] = useState(false)
   const statisticsButton = useRef<HTMLButtonElement>(null)
-  const [personalNotice, setPersonalNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [levelProgressOpen, setLevelProgressOpen] = useState(false)
   const levelProgress = useRef<HTMLDetailsElement>(null)
@@ -126,7 +141,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
-      else setTotalsError('Не удалось загрузить количество слов в изучении.')
+      else setTotalsError('Не удалось загрузить счётчики слов.')
     })
     return () => controller.abort()
   }, [online, catalogRevision, refresh, onSessionExpired])
@@ -172,8 +187,8 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     })
   }
 
-  function refreshProgress({ active_count, learned_count }: StudyTotals, removeSelection?: number) {
-    setTotals((current) => ({ ...current, active_count, learned_count }))
+  function refreshProgress({ new_count, active_count, learned_count }: StudyTotals, removeSelection?: number) {
+    setTotals((current) => ({ ...current, new_count, active_count, learned_count }))
     if (removeSelection !== undefined) {
       setSelected((previous) => {
         if (!previous.has(removeSelection)) return previous
@@ -186,7 +201,6 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   }
 
   function openPersonalDialog(action: PersonalWordAction) {
-    setPersonalNotice('')
     setPersonalAction(action)
   }
 
@@ -194,14 +208,14 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
     const { word } = result
     updateCatalogWord(word.id, () => word)
     refreshProgress(result, word.is_added ? word.id : undefined)
-    const dictionary = word.is_personal ? '' : ' из общего словаря'
-    setPersonalNotice(`«${word.english}»${dictionary} · ${statusLabels[word.status]}`)
+    const source = word.is_personal ? '' : 'из общего словаря '
+    onWordNotice(word.english, `${source}· ${statusLabels[word.status]}`)
   }
 
   function personalWordDeleted(word: CatalogWord, result: DeletedPersonalWord) {
     updateCatalogWord(result.word_id, () => undefined)
     refreshProgress(result, result.word_id)
-    onPersonalWordDeleted(word.english)
+    onWordNotice(word.english, 'удалено')
   }
 
   async function changeWordStatus(wordId: number, nextStatus: Exclude<CatalogStatus, 'new'>) {
@@ -245,10 +259,20 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   const studyPoolCount = (totals?.active_count ?? 0) + selected.size
   const studyWordCount = Math.min(studyPoolCount, wordLimit ?? studyPoolCount)
   const levelCounts = totals?.level_counts ?? []
-  const levelTotals = levelCounts.reduce((sum, { learned_count, total_count }) => ({
+  const levelTotals = levelCounts.reduce((sum, { new_count, active_count, learned_count, total_count }) => ({
+    newWords: sum.newWords + new_count,
+    active: sum.active + active_count,
     learned: sum.learned + learned_count,
     total: sum.total + total_count,
-  }), { learned: 0, total: 0 })
+  }), { newWords: 0, active: 0, learned: 0, total: 0 })
+
+  const progressTotals = totals && (
+    <dl className="setup-totals" aria-live="polite">
+      <div><dt>Новые</dt><dd>{totals.new_count}</dd></div>
+      <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
+      <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
+    </dl>
+  )
 
   const setup = (
     <section className="surface setup-panel study-setup-panel" aria-label="Подготовка подхода" hidden={statisticsOpen}>
@@ -280,11 +304,11 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                     </tr>
                   </thead>
                   <tbody>
-                    {levelCounts.map(({ level, learned_count, total_count }) => (
+                    {levelCounts.map(({ level, new_count, active_count, learned_count, total_count }) => (
                       <tr key={level}>
                         <th scope="row">{level}</th>
                         <td>{learned_count.toLocaleString('ru-RU')}</td>
-                        <td>{(total_count - learned_count).toLocaleString('ru-RU')}</td>
+                        <RemainingWords activeCount={active_count} newCount={new_count} />
                         <td>{total_count.toLocaleString('ru-RU')}</td>
                       </tr>
                     ))}
@@ -293,7 +317,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                     <tr>
                       <th scope="row">Итого</th>
                       <td>{levelTotals.learned.toLocaleString('ru-RU')}</td>
-                      <td>{(levelTotals.total - levelTotals.learned).toLocaleString('ru-RU')}</td>
+                      <RemainingWords activeCount={levelTotals.active} newCount={levelTotals.newWords} />
                       <td>{levelTotals.total.toLocaleString('ru-RU')}</td>
                     </tr>
                   </tfoot>
@@ -322,16 +346,8 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
             Настройки обучения
           </button>
         </div>
-        {totals && (
-          <dl className="setup-totals" aria-live="polite">
-            <div><dt>В изучении</dt><dd>{totals.active_count}</dd></div>
-            <div><dt>Выучено</dt><dd>{totals.learned_count}</dd></div>
-          </dl>
-        )}
+        {!online && progressTotals}
       </header>
-      {!hasStudyMethod && <p className="personal-word-notice" role="status">Включите хотя бы один способ в настройках обучения.</p>}
-      <p className="personal-word-notice" role="status">{personalNotice}</p>
-
       {studySettingsOpen && (
         <StudySettingsDialog settings={studySettings} online={online} onSaved={onStudySettingsSaved}
           onClose={() => setStudySettingsOpen(false)} onSessionExpired={onSessionExpired} />
@@ -346,9 +362,12 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
           )}
           <div className="setup-body">
             <div className="setup-toolbar">
-              <div className="segmented selection-method" role="group" aria-label="Способ добавления слов">
-                <button type="button" aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>Из каталога</button>
-                <button type="button" aria-pressed={method === 'random'} onClick={() => setMethod('random')}>Случайно</button>
+              <div className="setup-selection-row">
+                <div className="segmented selection-method" role="group" aria-label="Способ добавления слов">
+                  <button type="button" aria-pressed={method === 'manual'} onClick={() => setMethod('manual')}>Из каталога</button>
+                  <button type="button" aria-pressed={method === 'random'} onClick={() => setMethod('random')}>Случайно</button>
+                </div>
+                {progressTotals}
               </div>
               {method === 'manual' && (
                 <div className="catalog-filters">
@@ -541,6 +560,11 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
               </div>
             )}
             <div className="setup-start">
+              {!hasStudyMethod && (
+                <p className="study-method-hint" id="study-method-hint" role="status">
+                  Включите хотя бы один способ в настройках обучения.
+                </p>
+              )}
               <label className="count-field">
                 <span>Слов за подход</span>
                 <input
@@ -557,6 +581,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
                 type="button"
                 className="primary-button"
                 disabled={!canPrepare}
+                aria-describedby={hasStudyMethod ? undefined : 'study-method-hint'}
                 onClick={() => onPrepare(method === 'manual' ? { ids: [...selected], wordLimit } : { count: amount, section: randomSection, wordLimit })}
               >
                 Начать подход
@@ -586,7 +611,7 @@ export default function StudySetup({ online, catalogRevision, studySettings, onS
   return (
     <>
       {setup}
-      {statisticsOpen && <StudyStatisticsScreen online={online} onSessionExpired={onSessionExpired} onBack={() => {
+      {statisticsOpen && <StudyStatisticsScreen key={userId} userId={userId} online={online} onSessionExpired={onSessionExpired} onBack={() => {
         setStatisticsOpen(false)
         window.requestAnimationFrame(() => statisticsButton.current?.focus())
       }} />}

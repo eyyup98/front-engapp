@@ -15,12 +15,13 @@ export type GalaxySyncStatus =
   | { state: 'succeeded'; added: number; downloaded_tracks: number }
 
 export interface StudyTotals {
+  new_count: number
   active_count: number
   learned_count: number
 }
 
 export interface StudyProgress extends StudyTotals {
-  level_counts?: { level: string; total_count: number; learned_count: number }[]
+  level_counts?: (StudyTotals & { level: string; total_count: number })[]
 }
 
 export type CatalogStatus = 'new' | 'learning' | 'learned'

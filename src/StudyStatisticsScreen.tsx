@@ -1,26 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ApiError, catalogLevels, studyStatistics } from './api'
+import { ApiError, studyStatistics } from './api'
 import type { StudyStatisticsFilters, StudyStatisticsReport, StudyStatisticsWord } from './api'
 import CatalogSelect from './CatalogSelect'
 import StatisticsDynamics from './StatisticsDynamics'
+import { readStatisticsSettings, saveStatisticsSettings, statisticsSections, statisticsSorts, statisticsStatuses } from './statisticsSettings'
+import type { StatisticsChartSettings } from './statisticsSettings'
 import { useCompactLayout } from './viewport'
 import './StudyStatistics.css'
 
-const sections = [
-  { value: 'all', label: 'Все слова' },
-  ...catalogLevels.map((value) => ({ value, label: value })),
-  { value: 'mine', label: 'Мои слова', emphasized: true, dividerBefore: true },
-] as const
-const statuses = [
-  { value: 'all', label: 'Все статусы' },
-  { value: 'learning', label: 'В изучении' },
-  { value: 'learned', label: 'Выучено' },
-] as const
-const sorts = [
-  { value: 'english', label: 'Английское слово' },
-  { value: 'id', label: 'ID карточки' },
-  { value: 'shown_count', label: 'Число показов' },
-] as const
 const summaryLabels = [
   ['words', 'Показано карточек'], ['learning', 'В изучении'], ['learned', 'Выучено'], ['due', 'Пора повторить'],
 ] as const
@@ -219,27 +206,32 @@ function DifficultWords({ difficult, formatter }: { difficult: StudyStatisticsRe
 }
 
 interface Props {
+  userId: number
   online: boolean
   onBack: () => void
   onSessionExpired: () => void
 }
 
-export default function StudyStatisticsScreen({ online, onBack, onSessionExpired }: Props) {
+export default function StudyStatisticsScreen({ userId, online, onBack, onSessionExpired }: Props) {
   const compact = useCompactLayout()
   const title = useRef<HTMLHeadingElement>(null)
   const fromId = useId()
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
-  const [filters, setFilters] = useState<StudyStatisticsFilters>({
-    from: '', section: 'all', status: 'all', sort: 'english', direction: 'asc', page: 1,
-  })
+  const [settings, setSettings] = useState(() => readStatisticsSettings(userId))
+  const { filters, chart } = settings
   const [retry, setRetry] = useState(0)
   const criteriaKey = JSON.stringify({ ...filters, page: 1 })
   const [result, setResult] = useState<{ filters: StudyStatisticsFilters; criteriaKey: string; retry: number; report?: StudyStatisticsReport; error?: boolean } | null>(null)
   const current = result?.filters === filters && result.retry === retry ? result : null
   const report = current?.report ?? (current === null && result?.criteriaKey === criteriaKey ? result.report : undefined)
+  const savedPage = current?.report?.words.current_page ?? filters.page
   const date = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: report?.timezone ?? timezone })
 
   useLayoutEffect(() => title.current?.focus(), [])
+
+  useEffect(() => {
+    saveStatisticsSettings(userId, { ...settings, filters: { ...filters, page: savedPage } })
+  }, [filters, savedPage, settings, userId])
 
   useEffect(() => {
     if (!online) return
@@ -254,8 +246,12 @@ export default function StudyStatisticsScreen({ online, onBack, onSessionExpired
     return () => controller.abort()
   }, [criteriaKey, filters, online, onSessionExpired, retry, timezone])
 
-  function change(patch: Partial<StudyStatisticsFilters>) {
-    setFilters((previous) => ({ ...previous, page: 1, ...patch }))
+  function changeFilters(patch: Partial<StudyStatisticsFilters>) {
+    setSettings((previous) => ({ ...previous, filters: { ...previous.filters, page: 1, ...patch } }))
+  }
+
+  function changeChart(patch: Partial<StatisticsChartSettings>) {
+    setSettings((previous) => ({ ...previous, chart: { ...previous.chart, ...patch } }))
   }
 
   return (
@@ -269,19 +265,19 @@ export default function StudyStatisticsScreen({ online, onBack, onSessionExpired
           <label htmlFor={fromId}>Дата с</label>
           <div className="statistics-date-control">
             <input id={fromId} type="date" value={filters.from} data-empty={!filters.from || undefined}
-              aria-describedby={!filters.from ? `${fromId}-empty` : undefined} onChange={(event) => change({ from: event.target.value })} />
-            {filters.from ? <button type="button" className="text-button" aria-label="Сбросить дату" onClick={() => change({ from: '' })}>×</button>
+              aria-describedby={!filters.from ? `${fromId}-empty` : undefined} onChange={(event) => changeFilters({ from: event.target.value })} />
+            {filters.from ? <button type="button" className="text-button" aria-label="Сбросить дату" onClick={() => changeFilters({ from: '' })}>×</button>
               : <span id={`${fromId}-empty`} className="statistics-no-date"><span>За всё время</span></span>}
           </div>
         </div>
-        <CatalogSelect label="Раздел" value={filters.section} options={sections} onChange={(section) => change({ section })} />
-        <CatalogSelect label="Статус" value={filters.status} options={statuses} onChange={(status) => change({ status })} />
+        <CatalogSelect label="Раздел" value={filters.section} options={statisticsSections} onChange={(section) => changeFilters({ section })} />
+        <CatalogSelect label="Статус" value={filters.status} options={statisticsStatuses} onChange={(status) => changeFilters({ status })} />
         <div className="catalog-sort">
-          <CatalogSelect label="Сортировка" value={filters.sort} options={sorts} onChange={(sort) => change({ sort })} />
+          <CatalogSelect label="Сортировка" value={filters.sort} options={statisticsSorts} onChange={(sort) => changeFilters({ sort })} />
           <button type="button" className="catalog-sort-direction"
             title={filters.direction === 'asc' ? 'По возрастанию' : 'По убыванию'}
             aria-label={filters.direction === 'asc' ? 'По возрастанию. Изменить порядок' : 'По убыванию. Изменить порядок'}
-            onClick={() => change({ direction: filters.direction === 'asc' ? 'desc' : 'asc' })}>
+            onClick={() => changeFilters({ direction: filters.direction === 'asc' ? 'desc' : 'asc' })}>
             <span aria-hidden="true">{filters.direction === 'asc' ? '↑' : '↓'}</span>
           </button>
         </div>
@@ -293,9 +289,9 @@ export default function StudyStatisticsScreen({ online, onBack, onSessionExpired
               <StatisticsSummary summary={report.summary} compact={compact} />
               {report.summary.words ? (
                 <>
-                  <StatisticsDynamics dynamics={report.dynamics} compact={compact} />
+                  <StatisticsDynamics dynamics={report.dynamics} settings={chart} compact={compact} onChange={changeChart} />
                   <DifficultWords difficult={report.difficult} formatter={date} />
-                  <StatisticsTable words={report.words} formatter={date} loading={current === null} compact={compact} onPage={(page) => change({ page })} />
+                  <StatisticsTable words={report.words} formatter={date} loading={current === null} compact={compact} onPage={(page) => changeFilters({ page })} />
                 </>
               ) : <p role="status">По выбранным фильтрам нет сохранённых показов.</p>}
             </>

@@ -182,17 +182,14 @@
   }
 
   .setup-totals {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
     margin: 0;
   }
 
   .setup-totals div {
-    display: flex;
-    gap: 5px;
-  }
-
-  .setup-toolbar {
-    display: grid;
-    gap: 10px;
+    gap: 4px;
   }
 
   .selection-method {
@@ -542,5 +539,20 @@
   :is(.statistics-word-details, .statistics-compact-metrics) dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 375px) {
+  .setup-totals,
+  .setup-totals div {
+    gap: 2px;
+  }
+
+  .setup-totals dt {
+    font-size: .75rem;
+  }
+
+  .setup-totals dd {
+    font-size: max(.75rem, 3.75vw);
   }
 }

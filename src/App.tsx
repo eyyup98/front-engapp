@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { ApiError, addRandomWords, addWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
 import type { User, WordSelection } from './api'
 import {
-  AttemptChanged, cacheApplication, cacheRecordings, missingListeningAudio, readAttempt, readIdentity, registerStudyWorker,
+  AttemptChanged, cacheApplication, cacheRecordings, cardsWithAvailableAudio, readAttempt, readIdentity, registerStudyWorker,
   removeAttempt, saveAttempt, writeIdentity,
 } from './offline'
 import { changeWordStatus, chooseAnswer, defaultStudySettings, finish, hasAcceptedAnswer, moveSpellingTile, reveal, start, stepAfterCorrect, summarize } from './study'
@@ -12,6 +12,7 @@ import type { PlayAnswer } from './usePronunciation'
 import StudyCard from './StudyCard'
 import StudySetup from './StudySetup'
 import EnglishGalaxySyncDialog from './EnglishGalaxySyncDialog'
+import useOutsidePointerDown from './useOutsidePointerDown'
 import { readWordLimit, saveWordLimit } from './wordLimit'
 import { useVisualViewport } from './viewport'
 import './App.css'
@@ -137,13 +138,19 @@ export default function App() {
   const [learnedFeedback, setLearnedFeedback] = useState<{ packetId: string; revision: number } | null>(null)
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
-  const [deletedWordNotice, setDeletedWordNotice] = useState<{ english: string } | null>(null)
+  const [wordNotice, setWordNotice] = useState<{ english: string; detail: string } | null>(null)
   const [randomAdded, setRandomAdded] = useState<number | null>(null)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
   const [galaxySyncOpen, setGalaxySyncOpen] = useState(false)
   const [catalogRevision, setCatalogRevision] = useState(0)
   const refreshCatalog = useCallback(() => setCatalogRevision((revision) => revision + 1), [])
+  const account = useRef<HTMLDetailsElement>(null)
   const accountButton = useRef<HTMLElement>(null)
+  const closeAccount = useCallback(() => {
+    if (account.current?.open) account.current.open = false
+  }, [])
+  useOutsidePointerDown(account, closeAccount)
+
   const preparing = preparation !== null || attempt?.phase === 'preparing'
   const lock = useRef(false)
   const plan = useRef<Plan | null>(null)
@@ -157,12 +164,12 @@ export default function App() {
   }, [learnedFeedback])
 
   useEffect(() => {
-    if (!deletedWordNotice) return
+    if (!wordNotice) return
     const timer = window.setTimeout(() => {
-      setDeletedWordNotice((current) => current === deletedWordNotice ? null : current)
-    }, 2000)
+      setWordNotice((current) => current === wordNotice ? null : current)
+    }, 3000)
     return () => window.clearTimeout(timer)
-  }, [deletedWordNotice])
+  }, [wordNotice])
 
   useEffect(() => {
     if (randomAdded === null || preparing) return
@@ -221,6 +228,7 @@ export default function App() {
 
   const sessionExpired = useCallback(() => {
     setGalaxySyncOpen(false)
+    setWordNotice(null)
     setNeedsLogin(true)
   }, [])
 
@@ -307,6 +315,7 @@ export default function App() {
       setUser(null)
       setAttempt(null)
       setPreparation(null)
+      setWordNotice(null)
       setRandomAdded(null)
       setGalaxySyncOpen(false)
       setWordLimitInput('')
@@ -319,6 +328,7 @@ export default function App() {
     if (selection) {
       if (!(user.study_settings ?? defaultStudySettings).methods.length) return
       plan.current = { selection }
+      setWordNotice(null)
       setRandomAdded(null)
     }
     setPreparation({ message: 'Запрашиваем карточки…' })
@@ -365,9 +375,9 @@ export default function App() {
           if (total) setPreparation({ message: 'Загружаем озвучку ' + done + ' из ' + total + '…' })
         })
       }
-      const missing = await missingListeningAudio(draft.packet.cards)
-      if (missing.length) {
-        setPreparation({ message: `Не удалось загрузить озвучку для аудирования. Слова без записи — ${missing.join(', ')}.` })
+      const cards = await cardsWithAvailableAudio(draft.packet.cards)
+      if (cards.length === 0) {
+        setPreparation({ message: 'Не удалось подготовить аудирование. Повторите загрузку или включите другой способ обучения.' })
         return
       }
       if (audio && audio.failed > 0) {
@@ -379,7 +389,7 @@ export default function App() {
         return
       }
 
-      await persist(draft, start(draft))
+      await persist(draft, start({ ...draft, packet: { ...draft.packet, cards } }))
       plan.current = null
       setPreparation(null)
     })
@@ -420,6 +430,11 @@ export default function App() {
     void writeIdentity(identity).catch(() => undefined)
   }
 
+  function showWordNotice(english: string, detail: string) {
+    setRandomAdded(null)
+    setWordNotice({ english, detail })
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -430,14 +445,14 @@ export default function App() {
         <div className="header-controls">
           {!online && <span className="offline-indicator"><span aria-hidden="true" />Офлайн</span>}
           {!booting && user && !needsLogin && (
-            <details className="account">
+            <details ref={account} className="account">
               <summary ref={accountButton} aria-label="Аккаунт"><span className="person-icon" aria-hidden="true" /></summary>
               <div className="account-panel">
                 <strong>{user.name}</strong>
                 <span>{user.email}</span>
                 {user.can_sync_english_galaxy && (
-                  <button type="button" className="text-button account-sync-button" disabled={!online || busy} onClick={(event) => {
-                    event.currentTarget.closest('details')?.removeAttribute('open')
+                  <button type="button" className="text-button account-sync-button" disabled={!online || busy} onClick={() => {
+                    closeAccount()
                     setGalaxySyncOpen(true)
                   }}>Обновить словарь English Galaxy</button>
                 )}
@@ -456,11 +471,14 @@ export default function App() {
       )}
 
       <div className="app-toast-slot" role="status">
-        {deletedWordNotice && (
-          <p className="app-toast">„<span lang="en">{deletedWordNotice.english}</span>“ удалено</p>
-        )}
-        {randomAdded !== null && (
-          <p className="app-toast">Добавлено новых слов — {randomAdded.toLocaleString('ru-RU')}</p>
+        {wordNotice ? (
+          <p className="app-toast">
+            «<span className="app-toast-value" lang="en">{wordNotice.english}</span>» {wordNotice.detail}
+          </p>
+        ) : randomAdded !== null && (
+          <p className="app-toast">
+            Добавлено новых слов — <span className="app-toast-value">{randomAdded.toLocaleString('ru-RU')}</span>
+          </p>
         )}
       </div>
 
@@ -487,6 +505,7 @@ export default function App() {
             </section>
           ) : !attempt ? (
             <StudySetup
+              userId={user.id}
               online={online}
               catalogRevision={catalogRevision}
               studySettings={user.study_settings ?? defaultStudySettings}
@@ -498,7 +517,7 @@ export default function App() {
               }}
               onPrepare={prepare}
               onSessionExpired={sessionExpired}
-              onPersonalWordDeleted={(english) => setDeletedWordNotice({ english })}
+              onWordNotice={showWordNotice}
             />
           ) : attempt.phase === 'active' ? (
             <StudyCard
@@ -506,7 +525,7 @@ export default function App() {
               busy={busy}
               learnedFeedbackRevision={learnedFeedback?.packetId === attempt.packet.id ? learnedFeedback.revision : null}
               onAnswer={(id, playAnswer) => update((previous) => chooseAnswer(previous, id), { playAnswer })}
-              onSpellingTile={(id, playAnswer) => update((previous) => moveSpellingTile(previous, id), { playAnswer })}
+              onSpellingTile={(id, playAnswer, target) => update((previous) => moveSpellingTile(previous, id, target), { playAnswer })}
               onAdvance={advanceAfterAnswer}
               onAccent={(accent) => update((previous) => ({ ...previous, accent }))}
               onReveal={() => update(reveal)}

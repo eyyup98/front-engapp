@@ -177,7 +177,7 @@ export function spellingText(prompt: SpellingPrompt, placed: (number | null)[]):
   return text
 }
 
-export function moveSpellingTile(attempt: Attempt, tileId: number): Attempt {
+export function moveSpellingTile(attempt: Attempt, tileId: number, target?: number): Attempt {
   const card = attempt.packet.cards[attempt.index]
   const prompt = card.spelling
   const presentation = attempt.history.at(-1)
@@ -185,12 +185,13 @@ export function moveSpellingTile(attempt: Attempt, tileId: number): Attempt {
 
   const placed = spellingSelection(prompt, attempt.spellingSlots)
   if (spellingText(prompt, placed) === card.word.english) return attempt
-  const occupied = placed.indexOf(tileId)
-  const position = occupied >= 0 ? occupied : placed.indexOf(null)
-  if (position === -1) return attempt
+  const source = placed.indexOf(tileId)
+  const position = target ?? (source >= 0 ? source : placed.indexOf(null))
+  if (!Number.isInteger(position) || position < 0 || position >= placed.length || target === source) return attempt
 
   const next = [...placed]
-  next[position] = occupied >= 0 ? null : tileId
+  if (source >= 0) next[source] = target === undefined ? null : placed[position]
+  if (target !== undefined || source === -1) next[position] = tileId
   const updated = { ...attempt, spellingSlots: next }
   if (next.includes(null)) return updated
 

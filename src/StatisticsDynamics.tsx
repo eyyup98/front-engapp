@@ -1,17 +1,9 @@
-import { useState } from 'react'
 import type { StudyStatisticsBucket, StudyStatisticsReport } from './api'
 import CatalogSelect from './CatalogSelect'
+import { statisticsMetrics as metrics } from './statisticsSettings'
+import type { StatisticsChartSettings } from './statisticsSettings'
 
-const metrics = [
-  { value: 'shown', label: 'Показы' },
-  { value: 'words', label: 'Уникальные карточки' },
-  { value: 'first_shown', label: 'Первые показы' },
-  { value: 'learned', label: 'Отметки «Выучил слово»' },
-  { value: 'correct', label: 'Верные ответы' },
-  { value: 'incorrect', label: 'Ошибки' },
-] as const
-
-type Grouping = keyof StudyStatisticsReport['dynamics']
+type Grouping = StatisticsChartSettings['grouping']
 const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' })
 
@@ -23,22 +15,45 @@ function dateLabel(date: string, grouping: Grouping, formatter: Intl.DateTimeFor
   return formatter.formatRange(start, end)
 }
 
-export default function StatisticsDynamics({ dynamics, compact }: { dynamics: StudyStatisticsReport['dynamics']; compact: boolean }) {
-  const [grouping, setGrouping] = useState<Grouping>('days')
-  const [metric, setMetric] = useState<Exclude<keyof StudyStatisticsBucket, 'date'>>('shown')
-  const [window, setWindow] = useState(0)
+function closestPeriod(series: StudyStatisticsBucket[], pageSize: number, periodEnd: string) {
+  if (!periodEnd) return 0
+
+  const saved = Date.parse(periodEnd)
+  let closest = 0
+  let bestDistance = Infinity
+  for (let page = 0, end = series.length - 1; end >= 0; page++, end -= pageSize) {
+    const distance = Math.abs(Date.parse(series[end].date) - saved)
+    if (distance >= bestDistance) break
+    bestDistance = distance
+    closest = page
+  }
+  return closest
+}
+
+interface Props {
+  dynamics: StudyStatisticsReport['dynamics']
+  settings: StatisticsChartSettings
+  compact: boolean
+  onChange: (patch: Partial<StatisticsChartSettings>) => void
+}
+
+export default function StatisticsDynamics({ dynamics, settings, compact, onChange }: Props) {
+  const { grouping, metric, periodEnd } = settings
   const pageSize = compact ? (grouping === 'days' ? 6 : 4) : 14
   const series = dynamics[grouping]
   const last = Math.max(0, Math.ceil(series.length / pageSize) - 1)
-  const current = Math.min(window, last)
+  const current = closestPeriod(series, pageSize, periodEnd)
   const end = series.length - current * pageSize
   const visible = series.slice(Math.max(0, end - pageSize), end)
   const maximum = Math.max(1, ...visible.map((bucket) => bucket[metric]))
   const metricName = metrics.find(({ value }) => value === metric)?.label
 
   function groupBy(value: Grouping) {
-    setGrouping(value)
-    setWindow(0)
+    onChange({ grouping: value, periodEnd: '' })
+  }
+
+  function changePeriod(page: number) {
+    onChange({ periodEnd: page === 0 ? '' : series[series.length - 1 - page * pageSize].date })
   }
 
   return (
@@ -50,7 +65,7 @@ export default function StatisticsDynamics({ dynamics, compact }: { dynamics: St
             <button type="button" aria-pressed={grouping === 'days'} onClick={() => groupBy('days')}>По дням</button>
             <button type="button" aria-pressed={grouping === 'weeks'} onClick={() => groupBy('weeks')}>По неделям</button>
           </div>
-          <CatalogSelect label="Показатель" value={metric} options={metrics} onChange={setMetric} />
+          <CatalogSelect label="Показатель" value={metric} options={metrics} onChange={(metric) => onChange({ metric })} />
         </div>
       </div>
       <div className="statistics-chart-scroll" tabIndex={0} role="region" aria-label={`График · ${metricName}`}>
@@ -68,9 +83,9 @@ export default function StatisticsDynamics({ dynamics, compact }: { dynamics: St
       </div>
       {last > 0 && (
         <nav className="catalog-pages statistics-chart-pages" aria-label="Периоды графика">
-          <button type="button" className="secondary-button" disabled={current === last} onClick={() => setWindow(current + 1)}>Раньше</button>
+          <button type="button" className="secondary-button" disabled={current === last} onClick={() => changePeriod(current + 1)}>Раньше</button>
           <span>{shortDate.format(new Date(`${visible[0].date}T00:00:00Z`))} — {dateLabel(visible[visible.length - 1].date, grouping, shortDate)}</span>
-          <button type="button" className="secondary-button" disabled={current === 0} onClick={() => setWindow(current - 1)}>Позже</button>
+          <button type="button" className="secondary-button" disabled={current === 0} onClick={() => changePeriod(current - 1)}>Позже</button>
         </nav>
       )}
       <details className="statistics-details">

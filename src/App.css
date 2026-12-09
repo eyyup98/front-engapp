@@ -285,11 +285,16 @@
   border-radius: 12px;
   background: #f9f8ff;
   box-shadow: 0 10px 24px #43368924;
-  color: var(--violet-ink);
+  color: var(--muted);
   font-size: .875rem;
-  font-weight: 650;
+  font-weight: 550;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+.app-toast-value {
+  color: var(--violet-ink);
+  font-weight: 650;
 }
 
 .app-main {
@@ -319,6 +324,8 @@
 }
 
 .study-screen {
+  --study-success: #74be91;
+  --study-error: #be425e;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -335,6 +342,7 @@
 }
 
 .flashcard {
+  --feedback-accent: var(--study-success);
   container-type: inline-size;
   display: flex;
   position: relative;
@@ -351,14 +359,14 @@
   text-align: center;
 }
 
-.flashcard:has(.study-feedback)::before {
+.study-feedback-glow {
   position: absolute;
   inset: -1px;
-  border: 1px solid #a1d6b3;
+  border: 2px solid color-mix(in srgb, var(--feedback-accent) 75%, transparent);
   border-radius: inherit;
-  box-shadow: inset 0 0 36px #a0e3b83b, 0 0 28px #72bb9152;
+  box-shadow: inset 0 0 26px color-mix(in srgb, var(--feedback-accent) 13%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--feedback-accent) 18%, transparent);
   pointer-events: none;
-  content: "";
 }
 
 .study-feedback {
@@ -414,6 +422,25 @@
   background: #b28a47;
 }
 
+.flashcard[data-answer-error="true"] {
+  --feedback-accent: var(--study-error);
+}
+
+.flashcard[data-answer-error="true"] .study-feedback {
+  border-color: #df8d9e;
+  background: #fff0f4;
+  color: #801d37;
+}
+
+.flashcard[data-answer-error="true"] .study-feedback > span {
+  background: #f8cdd8;
+}
+
+.flashcard[data-answer-error="true"] .study-feedback::before,
+.flashcard[data-answer-error="true"] .study-feedback::after {
+  content: none;
+}
+
 .card-prompt {
   --card-prompt-min-size: 1.5rem;
   width: 100%;
@@ -467,6 +494,12 @@
   color: var(--violet-ink);
   font-size: clamp(1.26rem, 2.3vw, 1.75rem);
   font-weight: 660;
+}
+
+.revealed-word[data-hint="true"] {
+  padding: 3px 10px;
+  border: 1px solid;
+  border-radius: 10px;
 }
 
 .review-label {
@@ -697,23 +730,6 @@
   }
 }
 
-.choice-hint,
-.choice-correct {
-  border-color: #96d4ab;
-  background-color: #d3f0dc;
-  color: #196136;
-}
-
-.choice-hint {
-  animation: hint-pulse 1.35s ease-in-out infinite;
-}
-
-.choice-wrong {
-  border-color: #e6a3b2;
-  background-color: #fbe0e6;
-  color: #932e47;
-}
-
 .spelling-answer {
   display: flex;
   max-width: 100%;
@@ -739,9 +755,37 @@
   font-weight: 700;
 }
 
-span.spelling-slot {
+.spelling-slot[data-empty="true"] {
   border-style: dashed;
   background: transparent;
+}
+
+.spelling-slot[data-spelling-tile],
+.spelling-tile {
+  touch-action: none;
+  user-select: none;
+}
+
+.spelling-slot[data-spelling-tile]:enabled,
+.spelling-tile:enabled {
+  cursor: grab;
+}
+
+.spelling-slot:is([data-drop-target="true"], [aria-pressed="true"]) {
+  outline: 2px solid #8061d8;
+  outline-offset: 1px;
+}
+
+:is(.spelling-slot, .spelling-tile)[data-dragging="true"] {
+  opacity: .4;
+}
+
+.spelling-drag-preview {
+  position: fixed;
+  z-index: 4;
+  box-shadow: 0 6px 16px #47317a38;
+  pointer-events: none;
+  translate: -50% -50%;
 }
 
 .spelling-slot:enabled:hover,
@@ -756,12 +800,6 @@ span.spelling-slot {
   white-space: pre;
 }
 
-.spelling-answer[data-wrong="true"] .spelling-slot {
-  border-color: #e6a3b2;
-  background: #fbe0e6;
-  color: #932e47;
-}
-
 .choices.spelling-tiles {
   gap: 8px;
 }
@@ -774,19 +812,47 @@ span.spelling-slot {
   max-width: 100%;
   margin-top: 20px;
   padding: 8px 16px;
-  border: 1px solid #96d4ab;
+  border: 1px solid;
   border-radius: 12px;
-  background: #d3f0dc;
-  color: #196136;
   font-size: 1.3rem;
   font-weight: 710;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-@keyframes hint-pulse {
-  0%, 100% { background-color: #d3f0dc; border-color: #96d4ab; }
-  50% { background-color: #bfe9cc; border-color: #74be91; }
+.choice-hint,
+.choice-correct,
+.spelling-complete,
+.revealed-word[data-hint="true"] {
+  --feedback-accent: var(--study-success);
+  --feedback-peak: #bfe9cc;
+  border-color: #96d4ab;
+  background-color: #d3f0dc;
+  color: #196136;
+}
+
+.choice-wrong,
+.spelling-answer[data-wrong="true"] .spelling-slot {
+  --feedback-accent: var(--study-error);
+  border-color: var(--feedback-accent);
+  background: #f8d3dd;
+  color: #801d37;
+}
+
+.choice-hint,
+.choice-correct,
+.choice-wrong,
+.spelling-complete,
+.revealed-word[data-hint="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--feedback-accent) 30%, transparent);
+}
+
+@keyframes answer-pulse {
+  32% {
+    background-color: var(--feedback-peak, color-mix(in srgb, var(--feedback-accent) 44%, white));
+    border-color: var(--feedback-accent);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--feedback-accent) 52%, transparent);
+  }
 }
 
 @keyframes card-prompt-fade-out {
@@ -794,9 +860,10 @@ span.spelling-slot {
 }
 
 @keyframes study-highlight {
-  0% { opacity: 0; }
-  55% { opacity: 1; }
-  100% { opacity: .72; }
+  30% {
+    box-shadow: inset 0 0 44px color-mix(in srgb, var(--feedback-accent) 26%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--feedback-accent) 30%, transparent);
+  }
 }
 
 @keyframes study-feedback-in {
@@ -835,7 +902,7 @@ span.spelling-slot {
 
 @media (prefers-reduced-motion: no-preference) {
   .side-action,
-  .choice,
+  .choice-idle,
   .pause-button {
     transition: background-color .17s ease, border-color .17s ease, color .17s ease;
   }
@@ -844,12 +911,23 @@ span.spelling-slot {
     animation: card-prompt-fade-out .17s ease-in .225s forwards;
   }
 
-  .flashcard:has(.study-feedback)::before {
-    animation: study-highlight .4s ease-out both;
+  .study-feedback-glow {
+    animation: study-highlight .46s ease-out;
   }
 
   .study-feedback {
     animation: study-feedback-in .26s ease-out both;
+  }
+
+  .choice-hint,
+  .revealed-word[data-hint="true"] {
+    animation: answer-pulse 1.15s ease-in-out infinite;
+  }
+
+  .choice-correct,
+  .choice-wrong,
+  .spelling-complete {
+    animation: answer-pulse .44s ease-out;
   }
 }
 
@@ -1028,7 +1106,9 @@ span.spelling-slot {
 .setup-totals {
   display: flex;
   flex-shrink: 0;
+  align-items: baseline;
   gap: 16px;
+  max-width: 100%;
   margin: 0 0 0 auto;
 }
 
@@ -1095,21 +1175,6 @@ span.spelling-slot {
   line-height: 0;
 }
 
-.personal-word-notice {
-  margin: 0 0 12px;
-  padding: 8px 11px;
-  border: 1px solid #dcd5ef;
-  border-radius: 10px;
-  background: #f0ebfb;
-  color: var(--violet-ink);
-  font-size: var(--setup-small-text);
-  overflow-wrap: anywhere;
-}
-
-.personal-word-notice:empty {
-  display: none;
-}
-
 .level-progress {
   min-width: 0;
 }
@@ -1155,6 +1220,15 @@ span.spelling-slot {
   text-align: right;
 }
 
+.level-progress-breakdown {
+  display: block;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 400;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .level-progress tbody tr + tr > * {
   border-top: 1px solid var(--setup-divider);
 }
@@ -1198,9 +1272,14 @@ span.spelling-slot {
 }
 
 .setup-toolbar {
+  display: grid;
+  gap: 10px;
+}
+
+.setup-selection-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px 14px;
 }
 
@@ -1215,7 +1294,6 @@ span.spelling-slot {
 
 .catalog-filters {
   display: grid;
-  flex: 1 1 39rem;
   min-width: 0;
   grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(8.5rem, 1fr)) minmax(13.5rem, 1.4fr);
   align-items: end;
@@ -1690,6 +1768,13 @@ span.spelling-slot {
   column-gap: 10px;
 }
 
+.study-method-hint {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: var(--setup-small-text);
+}
+
 .setup-preview {
   min-block-size: calc(2lh + 2px);
   color: var(--muted);
@@ -2089,19 +2174,6 @@ span.spelling-slot {
     gap: 8px;
   }
 
-  .setup-totals {
-    gap: 10px;
-  }
-
-  .setup-totals div {
-    display: grid;
-    gap: 2px;
-  }
-
-  .setup-totals dt {
-    font-size: .76rem;
-  }
-
   .catalog-select-trigger {
     column-gap: 4px;
   }
@@ -2112,8 +2184,7 @@ span.spelling-slot {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loader,
-  .choice-hint {
+  .loader {
     animation: none;
   }
 }

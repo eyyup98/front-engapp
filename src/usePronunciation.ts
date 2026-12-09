@@ -200,7 +200,7 @@ export function usePronunciation(card: Card, preferred: string, autoPlay: boolea
   }, [autoPlay, play, playback, track])
 
   return {
-    audio, track, recordings, cancelAutoplay, stop,
+    audio, track, recordings, stop,
     replay: () => play(false),
     playAnswer: () => play(true),
     playing: playingCard === card,
