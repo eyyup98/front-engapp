@@ -567,9 +567,41 @@
 }
 
 .flashcard-listening .speaker-button {
+  position: relative;
   width: clamp(64px, 17cqi, 92px);
   height: auto;
   aspect-ratio: 1;
+}
+
+.flashcard-listening .speaker-button[data-playing="true"]::before,
+.flashcard-listening .speaker-button[data-playing="true"]::after {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid #7953db63;
+  border-radius: inherit;
+  pointer-events: none;
+  content: "";
+}
+
+.flashcard-listening .speaker-button[data-playing="true"]::after {
+  inset: -9px;
+  border-color: #7953db36;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flashcard-listening .speaker-button[data-playing="true"]::before,
+  .flashcard-listening .speaker-button[data-playing="true"]::after {
+    animation: listening-wave 1.4s ease-out infinite;
+  }
+
+  .flashcard-listening .speaker-button[data-playing="true"]::after {
+    animation-delay: -.6s;
+  }
+
+  @keyframes listening-wave {
+    from { transform: scale(1); opacity: 1; }
+    to { transform: scale(1.38); opacity: 0; }
+  }
 }
 
 .flashcard-listening .speaker-icon {

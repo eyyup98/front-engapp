@@ -8,7 +8,7 @@ interface Props {
 }
 
 export default function Pronunciation({ player, listening, disabled, onAccent }: Props) {
-  const { track, recordings, replay, message } = player
+  const { track, recordings, replay, message, playing } = player
   if (!track && !listening) return null
 
   return (
@@ -19,6 +19,7 @@ export default function Pronunciation({ player, listening, disabled, onAccent }:
           type="button"
           aria-label={track ? 'Воспроизвести ' + track.name : 'Воспроизвести запись'}
           disabled={disabled || !track}
+          data-playing={(listening && playing) || undefined}
           onClick={replay}
         >
           <span className="speaker-icon" aria-hidden="true" />

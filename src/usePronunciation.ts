@@ -4,6 +4,7 @@ import type { Card, Word } from './study'
 
 const recordingLoadTimeout = 2000
 const playbackStallTimeout = 5000
+const listeningDelay = 500
 
 const accents: Record<string, { label: string; name: string }> = {
   'en-GB': { label: 'UK', name: 'британское произношение' },
@@ -15,7 +16,7 @@ interface LocalRecording {
   variant: string
   label: string
   name: string
-  src: string
+  blob: Blob
 }
 
 export type PlayAnswer = () => (() => void) | undefined
@@ -38,10 +39,13 @@ export function usePronunciation(card: Card, preferred: string, autoPlay: boolea
   const source = card.word.audio
   const [loaded, setLoaded] = useState<{ source: Word['audio']; recordings: LocalRecording[] } | null>(null)
   const [playbackError, setPlaybackError] = useState<{ card: Card; message: string } | null>(null)
-  const [answerCard, setAnswerCard] = useState<Card | null>(null)
+  const [playback, setPlayback] = useState<{ card: Card; answer: boolean } | null>(null)
+  const [playingCard, setPlayingCard] = useState<Card | null>(null)
   const audio = useRef<HTMLAudioElement>(null)
-  const replayRequest = useRef<symbol | null>(null)
-  const stopAnswer = useRef<(() => void) | null>(null)
+  const prepared = useRef<{ track: LocalRecording; url: string } | null>(null)
+  const cancelPlayback = useRef<(() => void) | null>(null)
+  const lastPlaybackStoppedAt = useRef(0)
+  const listeningTask = useRef<{ shownAt: number; pending: boolean; timer: number } | null>(null)
 
   useEffect(() => {
     const entries = Object.entries(source ?? {}).sort(([first], [second]) => first.localeCompare(second, 'en', { numeric: true }))
@@ -61,16 +65,14 @@ export function usePronunciation(card: Card, preferred: string, autoPlay: boolea
     void Promise.all(entries.map(async ([variant, { url }], index) => {
       const blob = await readRecording(url).catch(() => undefined)
       if (!active || settled || !blob?.size) return
-      const src = URL.createObjectURL(blob)
       const [prefix, number] = variant.split(/-(?=\d)/, 2)
       const { name, label } = accents[prefix] ?? accents.unknown
-      tracks[index] = { variant, label: number ? label + ' ' + number : label, name, src }
+      tracks[index] = { variant, label: number ? label + ' ' + number : label, name, blob }
     })).then(settle, settle)
 
     return () => {
       active = false
       window.clearTimeout(timeout)
-      tracks.forEach((track) => { if (track) URL.revokeObjectURL(track.src) })
     }
   }, [source])
 
@@ -81,79 +83,128 @@ export function usePronunciation(card: Card, preferred: string, autoPlay: boolea
     ?? recordings?.find((item) => item.variant.split(/-(?=\d)/, 1)[0] === accent)
     ?? recordings?.[0]
 
-  const stop = useCallback((player = audio.current) => {
-    replayRequest.current = null
-    if (stopAnswer.current) stopAnswer.current()
-    else player?.pause()
+  const prepareRecording = useCallback((player: HTMLAudioElement, recording?: LocalRecording) => {
+    const previous = prepared.current
+    if (previous?.track === recording) return
+
+    if (recording) {
+      const url = URL.createObjectURL(recording.blob)
+      prepared.current = { track: recording, url }
+      player.src = url
+    } else {
+      prepared.current = null
+      player.removeAttribute('src')
+      player.load()
+    }
+    if (previous) URL.revokeObjectURL(previous.url)
   }, [])
+
+  const cancelAutoplay = useCallback(() => {
+    const task = listeningTask.current
+    if (!task) return
+    task.pending = false
+    window.clearTimeout(task.timer)
+  }, [])
+
+  const stop = useCallback(() => {
+    cancelAutoplay()
+    cancelPlayback.current?.()
+  }, [cancelAutoplay])
 
   useLayoutEffect(() => {
     const player = audio.current
-    return () => stop(player)
-  }, [card, track?.src, stop])
+    return () => {
+      stop()
+      if (player) prepareRecording(player)
+    }
+  }, [prepareRecording, stop])
 
-  const replay = useCallback(() => {
+  useLayoutEffect(() => {
+    const listening = card.method === 'listening'
+    listeningTask.current = listening ? { shownAt: performance.now(), pending: true, timer: 0 } : null
+    if (!listening) cancelPlayback.current?.()
+    return cancelAutoplay
+  }, [card, cancelAutoplay])
+
+  useLayoutEffect(() => {
     const player = audio.current
-    if (!player || !track || stopAnswer.current) return
-    const request = Symbol()
-    replayRequest.current = request
-    setPlaybackError(null)
-    playFromStart(player, (failure) => {
-      if (replayRequest.current === request) setPlaybackError({ card, message: playbackMessage(failure) })
-    })
-  }, [card, track])
+    // Keep the previous source while it plays into a new listening card.
+    if (player && !cancelPlayback.current) prepareRecording(player, track)
+  }, [playback, prepareRecording, track])
 
-  useEffect(() => {
-    if (autoPlay) replay()
-  }, [autoPlay, replay])
-
-  function playAnswer() {
+  const play = useCallback((answer: boolean) => {
     const player = audio.current
-    if (!player || !track || stopAnswer.current) return
+    if (!player || !track) return
 
-    replayRequest.current = null
+    cancelAutoplay()
+    cancelPlayback.current?.()
+    prepareRecording(player, track)
     setPlaybackError(null)
-    setAnswerCard(card)
+    setPlayback({ card, answer })
+    const listeners = new AbortController()
+    const options = { signal: listeners.signal }
     let timeout = 0
     let position = 0
 
     const finish = () => {
-      if (stopAnswer.current !== cancel) return
-      stopAnswer.current = null
+      if (cancelPlayback.current !== cancel) return
+      cancelPlayback.current = null
+      lastPlaybackStoppedAt.current = performance.now()
       window.clearTimeout(timeout)
-      player.removeEventListener('ended', onEnded)
-      player.removeEventListener('error', cancel)
-      player.removeEventListener('timeupdate', onProgress)
-      setAnswerCard(null)
+      listeners.abort()
+      setPlayingCard(null)
+      setPlayback(null)
     }
     const cancel = () => {
-      if (stopAnswer.current !== cancel) return
-      player.pause()
+      if (cancelPlayback.current !== cancel) return
       finish()
+      player.pause()
     }
-    const onEnded = () => { if (player.ended) finish() }
+    const fail = (failure: unknown) => {
+      if (cancelPlayback.current !== cancel) return
+      cancel()
+      if (!answer) setPlaybackError({ card, message: playbackMessage(failure) })
+    }
     const resetTimeout = () => {
       window.clearTimeout(timeout)
       timeout = window.setTimeout(cancel, playbackStallTimeout)
     }
-    const onProgress = () => {
+
+    cancelPlayback.current = cancel
+    player.addEventListener('playing', () => { if (!player.paused) setPlayingCard(card) }, options)
+    player.addEventListener('waiting', () => setPlayingCard(null), options)
+    player.addEventListener('stalled', () => setPlayingCard(null), options)
+    player.addEventListener('pause', () => { if (player.paused && !player.ended) finish() }, options)
+    player.addEventListener('ended', () => { if (player.ended) finish() }, options)
+    player.addEventListener('error', () => { if (player.error) fail(player.error) }, options)
+    player.addEventListener('timeupdate', () => {
       if (player.currentTime === position) return
       position = player.currentTime
       resetTimeout()
-    }
-
-    stopAnswer.current = cancel
-    player.addEventListener('ended', onEnded)
-    player.addEventListener('error', cancel)
-    player.addEventListener('timeupdate', onProgress)
+    }, options)
     resetTimeout()
-    playFromStart(player, cancel)
+    playFromStart(player, fail)
     return cancel
-  }
+  }, [card, track, cancelAutoplay, prepareRecording])
+
+  useEffect(() => {
+    const task = listeningTask.current
+    if (!autoPlay || !track || !task?.pending || playback) return
+
+    const startAt = Math.max(task.shownAt, lastPlaybackStoppedAt.current) + listeningDelay
+    const timer = window.setTimeout(() => {
+      if (listeningTask.current === task && task.pending && !cancelPlayback.current) play(false)
+    }, Math.max(0, Math.ceil(startAt - performance.now())))
+    task.timer = timer
+    return () => window.clearTimeout(timer)
+  }, [autoPlay, play, playback, track])
 
   return {
-    audio, track, recordings, replay, playAnswer, stop,
-    playingAnswer: answerCard === card,
+    audio, track, recordings, cancelAutoplay, stop,
+    replay: () => play(false),
+    playAnswer: () => play(true),
+    playing: playingCard === card,
+    playingAnswer: playback?.card === card && playback.answer,
     ready: recordings !== null,
     message: playbackError?.card === card ? playbackError.message : '',
   }

@@ -179,7 +179,7 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
               <span>✓</span> {feedback}
             </div>
           )}
-          <audio ref={player.audio} src={player.track?.src} preload="auto" />
+          <audio ref={player.audio} preload="auto" />
         </article>
         <button type="button" className="side-action hint-action" disabled={busy || revealed || correct} onClick={onReveal}>
           <span aria-hidden="true">◐</span>
@@ -202,7 +202,10 @@ export default function StudyCard({ attempt, busy, learnedFeedbackRevision, onAn
                 className={`choice choice-${state}`}
                 type="button"
                 disabled={answerBusy || correct || (wrong && !rightOption)}
-                onClick={() => onAnswer(option.id, listening ? undefined : player.playAnswer)}
+                onClick={() => {
+                  if (listening && rightOption) player.cancelAutoplay()
+                  onAnswer(option.id, listening ? undefined : player.playAnswer)
+                }}
               >
                 {option.text}
               </button>
