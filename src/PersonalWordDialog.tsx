@@ -1,9 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addPersonalWord, ApiError, deletePersonalWord, updatePersonalWord } from './api'
+import { addPersonalWord, addWordTranslation, ApiError, deletePersonalWord, updatePersonalWord } from './api'
 import type { CatalogWord, DeletedPersonalWord, PersonalWordResult } from './api'
 
-export type PersonalWordAction = { kind: 'add' } | { kind: 'edit' | 'delete'; word: CatalogWord }
+export type PersonalWordAction = { kind: 'add' } | { kind: 'edit' | 'delete' | 'translation'; word: CatalogWord }
 
 interface Props {
   action: PersonalWordAction
@@ -21,7 +21,8 @@ export default function PersonalWordDialog({ action, online, onClose, onSessionE
   const [error, setError] = useState('')
   const word = action.kind === 'add' ? undefined : action.word
   const deleting = action.kind === 'delete'
-  const title = deleting ? 'Удалить карточку?' : action.kind === 'edit' ? 'Редактировать карточку' : 'Добавить своё'
+  const title = deleting ? 'Удалить карточку?' : action.kind === 'translation' ? 'Добавить перевод'
+    : action.kind === 'edit' ? 'Редактировать карточку' : 'Добавить своё'
   const submitLabel = deleting ? 'Удалить' : 'Сохранить'
 
   useLayoutEffect(() => {
@@ -38,6 +39,8 @@ export default function PersonalWordDialog({ action, online, onClose, onSessionE
     try {
       if (action.kind === 'delete') {
         onDelete(action.word, await deletePersonalWord(action.word.id))
+      } else if (action.kind === 'translation') {
+        onSave(await addWordTranslation(action.word.id, String(form.get('russian')).trim()))
       } else {
         const fields = {
           english: String(form.get('english')).trim(),
@@ -69,6 +72,14 @@ export default function PersonalWordDialog({ action, online, onClose, onSessionE
         <h2 id={titleId}>{title}</h2>
         {deleting ? (
           <p className="personal-word-name"><strong lang="en">{word?.english}</strong> — {word?.russian}</p>
+        ) : action.kind === 'translation' ? (
+          <>
+            <p className="personal-word-name"><strong lang="en">{word?.english}</strong> — {word?.russian}</p>
+            <label>
+              Новый перевод
+              <input name="russian" required maxLength={255} autoComplete="off" disabled={busy} />
+            </label>
+          </>
         ) : (
           <fieldset disabled={busy}>
             <label>

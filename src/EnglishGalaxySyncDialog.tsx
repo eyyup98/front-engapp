@@ -112,7 +112,13 @@ export default function EnglishGalaxySyncDialog({ online, onClose, onUpdated, on
           </label>
         )}
         {result.state === 'succeeded' && (
-          <p role="status">Добавлено слов — {result.added}. Скачано дорожек — {result.downloaded_tracks}.</p>
+          <div role="status">
+            <p>Добавлено слов — {result.added}. Скачано дорожек — {result.downloaded_tracks}.</p>
+            {result.downloaded_images !== undefined && (
+              <p>Иллюстрации. Скачано — {result.downloaded_images}, переиспользовано — {result.reused_images},
+                недоступно — {result.unavailable_images}, без ссылки — {result.missing_images}.</p>
+            )}
+          </div>
         )}
         {result.state === 'preview' && (
           <>

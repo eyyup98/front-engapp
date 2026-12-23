@@ -19,23 +19,64 @@
     height: 44px;
   }
 
+  .app-shell:has(.study-screen) {
+    min-height: 100dvh;
+    padding-block: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
   .study-screen {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
+    --study-illustration-min-height: 72px;
+    --study-illustration-max-height: 160px;
+    display: flex;
+    flex-direction: column;
     gap: 12px;
+  }
+
+  .study-screen[data-study-method="spelling"] {
+    --study-illustration-min-height: 88px;
+    --study-illustration-max-height: 200px;
+  }
+
+  .study-illustration {
+    max-height: var(--study-illustration-height);
   }
 
   .study-row {
     max-width: none;
+    flex: none;
     gap: 10px 8px;
     margin: 0;
   }
 
+  .study-row:has(.study-illustration) {
+    --study-illustration-height: var(--study-illustration-min-height);
+    padding-block-start: calc(var(--study-illustration-height) + var(--study-illustration-gap));
+  }
+
   .flashcard {
-    min-height: 120px;
-    padding: 14px;
+    min-height: 138px;
+    padding: 32px 14px;
     border-radius: 24px;
+  }
+
+  .flashcard:not(:has(.study-illustration)) {
+    min-height: clamp(138px, 100dvh - 550px, 300px);
+  }
+
+  .study-screen[data-study-method="spelling"] .flashcard {
+    min-height: clamp(154px, 100dvh - 650px, 210px);
+  }
+
+  .study-screen[data-study-method="spelling"] .flashcard:not(:has(.study-illustration)) {
+    min-height: clamp(154px, 100dvh - 480px, 320px);
+  }
+
+  .flashcard.flashcard-listening {
+    min-height: clamp(150px, 100dvh - 540px, 320px);
+  }
+
+  .review-label {
+    inset-inline-start: 16px;
   }
 
   .card-prompt {
@@ -77,6 +118,10 @@
     justify-content: center;
   }
 
+  .study-status-actions {
+    justify-self: stretch;
+  }
+
   .study-row .side-action {
     min-height: 44px;
     justify-self: stretch;
@@ -84,7 +129,12 @@
     font-size: .875rem;
   }
 
+  .study-row .hint-action {
+    align-self: center;
+  }
+
   .study-feedback {
+    width: max-content;
     max-width: calc(100% - 36px);
     white-space: normal;
   }
@@ -95,10 +145,11 @@
 
   .study-screen .choices {
     display: grid;
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
     gap: 8px;
-    margin: 0;
+    margin: auto 0 0;
   }
 
   .choice {
@@ -115,6 +166,8 @@
     min-width: 0;
     flex-wrap: wrap;
     gap: 7px;
+    margin-block: auto;
+    padding-block: 4px;
   }
 
   .spelling-answer {
@@ -124,14 +177,15 @@
 
   .spelling-slot,
   .spelling-tile {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: clamp(44px, 12vw, 52px);
+    min-height: clamp(44px, 12vw, 52px);
   }
 
   .study-footer {
     position: sticky;
     z-index: 1;
     inset-block-end: 0;
+    flex: none;
     justify-content: space-between;
     gap: 4px 8px;
     margin: 0;
@@ -316,6 +370,36 @@
   .study-catalog-table .catalog-section { grid-area: section; }
   .study-catalog-table .catalog-status-cell { grid-area: status; }
   .study-catalog-table .catalog-action-cell { grid-area: actions; }
+
+  .study-catalog-table tbody .catalog-multiple-meanings {
+    grid-template-areas: 'word word' 'translation translation';
+  }
+
+  .catalog-meanings-cell {
+    grid-area: translation;
+  }
+
+  .catalog-meaning-row {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 5px 8px;
+    padding-block: 6px;
+  }
+
+  .catalog-meaning-row > * {
+    padding: 0;
+  }
+
+  .catalog-meaning-section {
+    text-align: end;
+  }
+
+  .catalog-meaning-row .catalog-row-actions {
+    justify-content: flex-end;
+  }
+
+  .catalog-add-translation {
+    min-height: 32px;
+  }
 
   .catalog-row-actions {
     justify-content: flex-start;

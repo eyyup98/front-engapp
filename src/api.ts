@@ -12,7 +12,15 @@ export type GalaxySyncStatus =
   | { state: 'idle' | 'running' }
   | { state: 'token_required' | 'failed'; message?: string }
   | { state: 'preview'; total: number; matched: number; missing_level_ids: number[]; snapshot: string }
-  | { state: 'succeeded'; added: number; downloaded_tracks: number }
+  | {
+    state: 'succeeded'
+    added: number
+    downloaded_tracks: number
+    downloaded_images?: number
+    reused_images?: number
+    unavailable_images?: number
+    missing_images?: number
+  }
 
 export interface StudyTotals {
   new_count: number
@@ -49,6 +57,7 @@ export interface StudyStatisticsFilters {
 
 export interface StudyStatisticsWord {
   id: number
+  translation_id?: number
   english: string
   russian: string
   section: string | null
@@ -96,10 +105,19 @@ export interface StudyStatisticsReport {
   difficult: Record<'errors' | 'accuracy' | 'reveals' | 'review_errors', StudyStatisticsWord[]>
 }
 
+export interface CatalogTranslation {
+  id: number
+  russian: string
+  position: number
+  status: CatalogStatus
+}
+
 export interface CatalogWord extends Word {
   is_added: boolean
   is_personal: boolean
   status: CatalogStatus
+  translations: CatalogTranslation[]
+  translations_count: number
 }
 
 export interface CatalogPage {
@@ -129,7 +147,7 @@ export interface CatalogStudySelection {
   catalog: {
     section: CatalogSection
     status: CatalogStatus | 'all'
-    selected_ids: number[]
+    selected_translation_ids: number[]
   }
   wordLimit?: number
 }
@@ -246,10 +264,13 @@ export const updatePersonalWord = (wordId: number, input: PersonalWordInput) => 
 )
 
 export const deletePersonalWord = (wordId: number) => write<DeletedPersonalWord>('DELETE', `/personal-words/${wordId}`)
+export const addWordTranslation = (wordId: number, russian: string) => (
+  post<PersonalWordResult & { translation_id: number }>(`/words/${wordId}/translations`, JSON.stringify({ russian }))
+)
 
-export function setStudyWordStatus(wordId: number, status: Exclude<CatalogStatus, 'new'>) {
+export function setStudyWordStatus(wordId: number, translationId: number, status: Exclude<CatalogStatus, 'new'>) {
   const action = status === 'learned' ? 'learn' : 'relearn'
-  return post<StudyTotals & { word_id: number; status: typeof status }>(`/study-words/${wordId}/${action}`, '{}')
+  return post<StudyTotals & { word_id: number; translation_id: number; status: typeof status }>(`/study-words/${wordId}/${action}`, JSON.stringify({ translation_id: translationId }))
 }
 
 export const saveStudySettings = (settings: StudySettings) => (

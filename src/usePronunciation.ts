@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { readRecording } from './offline'
+import { readMedia } from './offline'
 import type { Card, Word } from './study'
 
 const recordingLoadTimeout = 2000
@@ -63,7 +63,7 @@ export function usePronunciation(card: Card, preferred: string, autoPlay: boolea
     const timeout = window.setTimeout(settle, recordingLoadTimeout)
 
     void Promise.all(entries.map(async ([variant, { url }], index) => {
-      const blob = await readRecording(url).catch(() => undefined)
+      const blob = await readMedia(url).catch(() => undefined)
       if (!active || settled || !blob?.size) return
       const [prefix, number] = variant.split(/-(?=\d)/, 2)
       const { name, label } = accents[prefix] ?? accents.unknown

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, catalog, previewCatalogStudy, setStudyWordStatus, studyTotals } from './api'
-import type { CatalogPage, CatalogSection, CatalogStatus, CatalogStudyPreview, CatalogStudySelection, CatalogWord, DeletedPersonalWord, PersonalWordResult, StudyProgress, StudyTotals, WordSelection } from './api'
+import type { CatalogPage, CatalogSection, CatalogStatus, CatalogStudyPreview, CatalogStudySelection, CatalogTranslation, CatalogWord, DeletedPersonalWord, PersonalWordResult, StudyProgress, StudyTotals, WordSelection } from './api'
 import CatalogSelect from './CatalogSelect'
 import { personalSectionLabel, readCatalogSettings, saveCatalogSettings, sectionOptions, sortOptions, statusLabels, statusOptions } from './catalogSettings'
 import type { CatalogSettings } from './catalogSettings'
@@ -53,6 +53,7 @@ function RemainingWords({ activeCount, newCount }: { activeCount: number; newCou
 
 interface Props {
   userId: number
+  canAddTranslation: boolean
   online: boolean
   catalogRevision: number
   studySettings: StudySettings
@@ -64,9 +65,9 @@ interface Props {
   onWordNotice: (english: string, detail: string) => void
 }
 
-export default function StudySetup({ userId, online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onWordNotice }: Props) {
+export default function StudySetup({ userId, canAddTranslation, online, catalogRevision, studySettings, onStudySettingsSaved, wordLimitInput, onWordLimitChange, onPrepare, onSessionExpired, onWordNotice }: Props) {
   const [method, setMethod] = useState<'manual' | 'random'>('manual')
-  const [selected, setSelected] = useState(new Set<number>())
+  const [selected, setSelected] = useState(new Map<number, number>())
   const [count, setCount] = useState(readRandomWordCount)
   const [randomSection, setRandomSection] = useState<CatalogSection>('all')
   const [catalogSettings, setCatalogSettings] = useState(() => readCatalogSettings(userId))
@@ -77,7 +78,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   const [previewResult, setPreviewResult] = useState<{ key: string; counts?: CatalogStudyPreview; requestId?: string; error?: string } | null>(null)
   const [totals, setTotals] = useState<StudyProgress | null>(null)
   const [totalsError, setTotalsError] = useState('')
-  const [changingStatusWordId, setChangingStatusWordId] = useState<number | null>(null)
+  const [changingTranslationId, setChangingTranslationId] = useState<number | null>(null)
   const [wordStatusError, setWordStatusError] = useState('')
   const pendingStatusChange = useRef(false)
   const [personalAction, setPersonalAction] = useState<PersonalWordAction | null>(null)
@@ -101,7 +102,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   const hasStudyMethod = studySettings.methods.length > 0
   const { wordLimit, valid: wordLimitValid } = parseWordLimit(wordLimitInput)
   const selection = useMemo<CatalogStudySelection>(() => ({
-    catalog: { section, status: status || 'all', selected_ids: [...selected] },
+    catalog: { section, status: status || 'all', selected_translation_ids: [...selected.values()] },
     wordLimit,
   }), [section, status, selected, wordLimit])
   const previewKey = JSON.stringify([selection, studySettings.methods, studySettings.tasks_per_word, catalogRevision, refresh])
@@ -174,11 +175,11 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
     setCatalogSettings((current) => ({ ...current, page: 1, ...patch }))
   }
 
-  function toggle(id: number) {
+  function toggle(wordId: number, translationId: number) {
     setSelected((previous) => {
-      const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      const next = new Map(previous)
+      if (next.get(wordId) === translationId) next.delete(wordId)
+      else next.set(wordId, translationId)
       return next
     })
   }
@@ -190,20 +191,24 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
       const data = current.words.data.flatMap((word) => {
         if (word.id !== wordId) return [word]
         const next = update(word)
-        if (!next || (status && status !== next.status) || (level && level !== next.level) || (mineOnly && !next.is_personal)) return []
-        return [next]
+        if (!next || (level && level !== next.level) || (mineOnly && !next.is_personal)) return []
+        const translations = next.translations.filter((translation) => !status || translation.status === status)
+        if (!translations.length) return []
+        const currentStatus = (['new', 'learning', 'learned'] as const).find((value) => translations.some((translation) => translation.status === value))!
+        return [{ ...next, translations, russian: translations.map((translation) => translation.russian).join(', '), status: currentStatus, is_added: currentStatus !== 'new' }]
       })
       return { ...current, words: { ...current.words, data } }
     })
   }
 
-  function refreshProgress({ new_count, active_count, learned_count }: StudyTotals, removeSelection?: number) {
+  function refreshProgress({ new_count, active_count, learned_count }: StudyTotals, removeSelections: number[] = []) {
     setTotals((current) => ({ ...current, new_count, active_count, learned_count }))
-    if (removeSelection !== undefined) {
+    if (removeSelections.length) {
       setSelected((previous) => {
-        if (!previous.has(removeSelection)) return previous
-        const next = new Set(previous)
-        next.delete(removeSelection)
+        const next = new Map(previous)
+        for (const [wordId, translationId] of next) {
+          if (removeSelections.includes(translationId)) next.delete(wordId)
+        }
         return next
       })
     }
@@ -217,26 +222,33 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   function personalWordSaved(result: PersonalWordResult) {
     const { word } = result
     updateCatalogWord(word.id, () => word)
-    refreshProgress(result, word.is_added ? word.id : undefined)
+    if (personalAction?.kind === 'translation') {
+      refreshProgress(result)
+      onWordNotice(word.english, '· перевод добавлен')
+      return
+    }
+    refreshProgress(result, word.translations.filter((translation) => translation.status !== 'new').map(({ id }) => id))
     const source = word.is_personal ? '' : 'из общего словаря '
     onWordNotice(word.english, `${source}· ${statusLabels[word.status]}`)
   }
 
   function personalWordDeleted(word: CatalogWord, result: DeletedPersonalWord) {
     updateCatalogWord(result.word_id, () => undefined)
-    refreshProgress(result, result.word_id)
+    refreshProgress(result, word.translations.map(({ id }) => id))
     onWordNotice(word.english, 'удалено')
   }
 
-  async function changeWordStatus(wordId: number, nextStatus: Exclude<CatalogStatus, 'new'>) {
+  async function changeWordStatus(wordId: number, translationId: number, nextStatus: Exclude<CatalogStatus, 'new'>) {
     if (pendingStatusChange.current) return
     pendingStatusChange.current = true
-    setChangingStatusWordId(wordId)
+    setChangingTranslationId(translationId)
     setWordStatusError('')
     try {
-      const progress = await setStudyWordStatus(wordId, nextStatus)
-      updateCatalogWord(wordId, (word) => ({ ...word, status: progress.status }))
-      refreshProgress(progress, wordId)
+      const progress = await setStudyWordStatus(wordId, translationId, nextStatus)
+      updateCatalogWord(wordId, (word) => ({ ...word, translations: word.translations.map((translation) => translation.id === translationId
+        ? { ...translation, status: progress.status }
+        : translation) }))
+      refreshProgress(progress, [translationId])
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) onSessionExpired()
       else setWordStatusError(nextStatus === 'learned'
@@ -244,8 +256,25 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
         : 'Не удалось вернуть слово в изучение. Повторите попытку.')
     } finally {
       pendingStatusChange.current = false
-      setChangingStatusWordId(null)
+      setChangingTranslationId(null)
     }
+  }
+
+  function translationAction(word: CatalogWord, translation: CatalogTranslation) {
+    const label = word.translations_count > 1 ? `${word.english} — ${translation.russian}` : word.english
+    const isSelected = selected.get(word.id) === translation.id
+    const selectionLabel = isSelected ? 'Выбрано' : 'Выбрать'
+    const selectionButton = <button type="button" className="text-button catalog-action" aria-label={`${selectionLabel} ${label}`}
+        aria-pressed={isSelected} onClick={() => toggle(word.id, translation.id)}>
+        <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>{selectionLabel}
+      </button>
+    if (translation.status === 'new') return selectionButton
+    const learned = translation.status === 'learned'
+    const statusLabel = changingTranslationId === translation.id ? (learned ? 'Возвращаем…' : 'Отмечаем…') : (learned ? 'Учить заново' : 'Выучил')
+    return <>{word.translations_count > 1 && (!learned || status === 'learned') && selectionButton}<button type="button" className="text-button catalog-action" aria-label={`${statusLabel} ${label}`}
+      disabled={changingTranslationId !== null} onClick={() => void changeWordStatus(word.id, translation.id, learned ? 'learning' : 'learned')}>
+      <span aria-hidden="true">{learned ? '↻' : '✓'}</span>{statusLabel}
+    </button></>
   }
 
   function changeRandomWordCount(input: HTMLInputElement) {
@@ -262,7 +291,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
   }
 
   const amount = Number(count)
-  const canPrepare = online && hasStudyMethod && changingStatusWordId === null && wordLimitValid
+  const canPrepare = online && hasStudyMethod && changingTranslationId === null && wordLimitValid
     && (method === 'manual'
       ? (preview?.word_count ?? 0) > 0
       : totals !== null && isValidWordCount(amount) && (amount > 0 || totals.active_count > 0))
@@ -349,7 +378,7 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
             type="button"
             className="secondary-button add-personal-word"
             aria-haspopup="dialog"
-            disabled={!online || changingStatusWordId !== null}
+            disabled={!online || changingTranslationId !== null}
             onClick={() => openPersonalDialog({ kind: 'add' })}
           >
             <span aria-hidden="true">+</span> Добавить своё
@@ -466,55 +495,46 @@ export default function StudySetup({ userId, online, catalogRevision, studySetti
                         </thead>
                         <tbody role="rowgroup">
                           {words.data.map((word) => {
-                            const isSelected = selected.has(word.id)
-                            const selectionLabel = isSelected ? 'Выбрано' : 'Выбрать'
-                            const learned = word.status === 'learned'
-                            const statusLabel = changingStatusWordId === word.id
-                              ? (learned ? 'Возвращаем…' : 'Отмечаем…')
-                              : (learned ? 'Учить заново' : 'Выучил')
+                            const sectionLabel = word.is_personal ? personalSectionLabel : word.level ?? '—'
+                            const multi = word.translations.length > 1
+                            const translation = word.translations[0]
                             return (
-                              <tr key={word.id} role="row">
-                                <th scope="row" role="rowheader" className="catalog-word" lang="en">{word.english}</th>
-                                <td role="cell" className="catalog-translation">{word.russian}</td>
-                                <td role="cell" className="catalog-section">{word.is_personal ? personalSectionLabel : word.level ?? '—'}</td>
-                                <td role="cell" className="catalog-status-cell">
-                                  <span className="catalog-status" data-status={word.status}>{statusLabels[word.status]}</span>
-                                </td>
-                                <td role="cell" className="catalog-action-cell">
-                                  <div className="catalog-row-actions">
-                                    {word.status === 'new' ? (
-                                      <button
-                                        type="button"
-                                        className="text-button catalog-action"
-                                        aria-label={`${selectionLabel} ${word.english}`}
-                                        aria-pressed={isSelected}
-                                        onClick={() => toggle(word.id)}
-                                      >
-                                        <span aria-hidden="true">{isSelected ? '✓' : '+'}</span>
-                                        {selectionLabel}
-                                      </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        className="text-button catalog-action"
-                                        aria-label={`${statusLabel} ${word.english}`}
-                                        disabled={changingStatusWordId !== null}
-                                        onClick={() => void changeWordStatus(word.id, learned ? 'learning' : 'learned')}
-                                      >
-                                        <span aria-hidden="true">{learned ? '↻' : '✓'}</span>
-                                        {statusLabel}
-                                      </button>
-                                    )}
-                                    {word.is_personal && (
-                                      <PersonalWordMenu
-                                        english={word.english}
-                                        disabled={changingStatusWordId !== null}
-                                        onEdit={() => openPersonalDialog({ kind: 'edit', word })}
-                                        onDelete={() => openPersonalDialog({ kind: 'delete', word })}
-                                      />
-                                    )}
-                                  </div>
-                                </td>
+                              <tr key={word.id} role="row" data-word-id={word.id} className={multi ? 'catalog-multiple-meanings' : undefined}>
+                                <th scope="row" role="rowheader" className="catalog-word">
+                                  <span lang="en">{word.english}</span>
+                                  {canAddTranslation && !word.is_personal && <button type="button" className="text-button catalog-add-translation"
+                                    aria-label={`Добавить перевод ${word.english}`} onClick={() => openPersonalDialog({ kind: 'translation', word })}>Добавить перевод</button>}
+                                </th>
+                                {multi ? (
+                                  <td role="cell" colSpan={4} className="catalog-meanings-cell">
+                                    <div className="catalog-meaning-list">
+                                      {word.translations.map((meaning, index) => (
+                                        <div className="catalog-meaning-row" key={meaning.id} data-translation-id={meaning.id}>
+                                          <span className="catalog-meaning-text">{meaning.russian}</span>
+                                          {index === 0 ? <span className="catalog-meaning-section">{sectionLabel}</span> : <span aria-hidden="true" />}
+                                          <span className="catalog-meaning-status"><span className="catalog-status" data-status={meaning.status}>{statusLabels[meaning.status]}</span></span>
+                                          <div className="catalog-row-actions">{translationAction(word, meaning)}</div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </td>
+                                ) : <>
+                                  <td role="cell" className="catalog-translation">{translation.russian}</td>
+                                  <td role="cell" className="catalog-section">{sectionLabel}</td>
+                                  <td role="cell" className="catalog-status-cell">
+                                    <span className="catalog-status" data-status={translation.status}>{statusLabels[translation.status]}</span>
+                                  </td>
+                                  <td role="cell" className="catalog-action-cell">
+                                    <div className="catalog-row-actions">
+                                      {translationAction(word, translation)}
+                                      {word.is_personal && (
+                                        <PersonalWordMenu english={word.english} disabled={changingTranslationId !== null}
+                                          onEdit={() => openPersonalDialog({ kind: 'edit', word })}
+                                          onDelete={() => openPersonalDialog({ kind: 'delete', word })} />
+                                      )}
+                                    </div>
+                                  </td>
+                                </>}
                               </tr>
                             )
                           })}

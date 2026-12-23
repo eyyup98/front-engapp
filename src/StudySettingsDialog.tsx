@@ -32,7 +32,11 @@ export default function StudySettingsDialog({ settings, online, onClose, onSaved
   const tasksLabel = useId()
   const tasksDescription = useId()
   const tasksExplanation = useId()
-  const [draft, setDraft] = useState(() => ({ ...settings, tasks_per_word: settings.tasks_per_word ?? 'all' }))
+  const [draft, setDraft] = useState(() => ({
+    ...settings,
+    tasks_per_word: settings.tasks_per_word ?? 'all',
+    show_illustrations: settings.show_illustrations ?? true,
+  }))
   const [showTasksExplanation, setShowTasksExplanation] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -135,6 +139,11 @@ export default function StudySettingsDialog({ settings, online, onClose, onSaved
             ))}
           </div>
         </div>
+        <label className="study-method-switch">
+          <span>Показывать иллюстрации</span>
+          <input type="checkbox" role="switch" checked={draft.show_illustrations} disabled={busy}
+            onChange={(event) => setDraft((current) => ({ ...current, show_illustrations: event.target.checked }))} />
+        </label>
         {!draft.methods.length && <p role="status">Чтобы начать подход, включите хотя бы один способ.</p>}
         {!online && <p role="status">Для сохранения настроек нужно подключение к сети.</p>}
         {error && <p className="inline-error" role="alert">{error}</p>}

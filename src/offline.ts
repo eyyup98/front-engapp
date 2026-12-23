@@ -47,7 +47,32 @@ async function write(store: Store, key: IDBValidKey, value: unknown): Promise<vo
 export const readIdentity = () => read<User | null>('identity', 'last-user')
 export const writeIdentity = (user: User | null) => write('identity', 'last-user', user)
 export const readAttempt = (userId: number) => read<Attempt>('attempts', userId)
-export const readRecording = (url: string) => read<Blob>('audio', url)
+// Keep the existing IndexedDB store so prepared approaches and recordings remain available.
+export const readMedia = (url: string) => read<Blob>('audio', url)
+
+async function completeIllustration(blob: Blob): Promise<boolean> {
+  const tail = new Uint8Array(await blob.slice(-12).arrayBuffer())
+  switch (blob.type) {
+    case 'image/png':
+      // Some browsers decode a truncated PNG as a partially painted image.
+      return tail.join(',') === '0,0,0,0,73,69,78,68,174,66,96,130'
+    case 'image/jpeg':
+      return tail.at(-2) === 255 && tail.at(-1) === 217
+    case 'image/gif':
+      return tail.at(-1) === 59
+    case 'image/webp': {
+      const header = await blob.slice(0, 12).arrayBuffer()
+      return header.byteLength === 12 && new DataView(header).getUint32(4, true) + 8 === blob.size
+    }
+    default:
+      return false
+  }
+}
+
+export async function readIllustration(url: string): Promise<Blob | undefined> {
+  const blob = await readMedia(url)
+  return blob?.size && await completeIllustration(blob) ? blob : undefined
+}
 
 export class AttemptChanged extends Error {
   current: Attempt | null
@@ -131,43 +156,60 @@ export async function cacheApplication(): Promise<void> {
 }
 
 const isPersonalRecording = (url: string) => url.startsWith('/api/personal-word-audio/')
+const isIllustration = (url: string) => url.startsWith('/api/word-image/')
 
-async function storeRecording(url: string): Promise<'saved' | 'unavailable' | 'failed'> {
+async function storeMedia(url: string, kind: 'audio' | 'image'): Promise<'saved' | 'unavailable' | 'failed'> {
   try {
-    if (await readRecording(url)) return 'saved'
+    if ((await (kind === 'image' ? readIllustration(url) : readMedia(url)))?.size) return 'saved'
     const response = await fetch(url, {
-      credentials: isPersonalRecording(url) ? 'same-origin' : 'omit',
+      credentials: isPersonalRecording(url) || isIllustration(url) ? 'same-origin' : 'omit',
       signal: AbortSignal.timeout(12_000),
     })
     if (response.status === 404 || response.status === 410) return 'unavailable'
     if (!response.ok) return 'failed'
 
-    const recording = await response.blob()
-    if (!recording.size || (recording.type && !/^(?:audio\/|application\/(?:ogg|octet-stream))/.test(recording.type))) {
+    const blob = await response.blob()
+    const validType = kind === 'image'
+      ? await completeIllustration(blob)
+      : !blob.type || /^(?:audio\/|application\/(?:ogg|octet-stream))/.test(blob.type)
+    if (!blob.size || !validType) {
       return 'unavailable'
     }
-    await write('audio', url, recording)
+    await write('audio', url, blob)
     return 'saved'
   } catch {
     return 'failed'
   }
 }
 
-export async function cacheRecordings(cards: Card[], onProgress: (done: number, total: number) => void) {
-  const urls = [...new Set(cards.flatMap(({ word }) => Object.values(word.audio ?? {}).map(({ url }) => url)))].filter(
-    (url) => isPersonalRecording(url) || url.startsWith('https://'),
-  )
+type MediaProgress = (done: number, total: number) => void
+
+async function cacheMedia(sources: string[], kind: 'audio' | 'image', onProgress: MediaProgress) {
+  const urls = [...new Set(sources)]
   const counts = { saved: 0, unavailable: 0, failed: 0 }
   let done = 0
   onProgress(done, urls.length)
 
   for (let index = 0; index < urls.length; index += 4) {
     await Promise.all(urls.slice(index, index + 4).map(async (url) => {
-      counts[await storeRecording(url)]++
+      counts[await storeMedia(url, kind)]++
       onProgress(++done, urls.length)
     }))
   }
   return counts
+}
+
+export function cacheRecordings(cards: Card[], onProgress: MediaProgress) {
+  const urls = cards.flatMap(({ word }) => Object.values(word.audio ?? {}).map(({ url }) => url))
+    .filter((url) => isPersonalRecording(url) || url.startsWith('https://'))
+  return cacheMedia(urls, 'audio', onProgress)
+}
+
+export function cacheIllustrations(cards: Card[], onProgress: MediaProgress) {
+  const urls = cards.flatMap(({ method, word }) => (
+    method !== 'listening' && word.image_url && isIllustration(word.image_url) ? [word.image_url] : []
+  ))
+  return cacheMedia(urls, 'image', onProgress)
 }
 
 export async function cardsWithAvailableAudio(cards: Card[]): Promise<Card[]> {
@@ -177,7 +219,7 @@ export async function cardsWithAvailableAudio(cards: Card[]): Promise<Card[]> {
   const recorded = new Set<number>()
   await Promise.all([...words.values()].map(async (word) => {
     for (const { url } of Object.values(word.audio ?? {})) {
-      if ((await readRecording(url))?.size) {
+      if ((await readMedia(url))?.size) {
         recorded.add(word.id)
         return
       }

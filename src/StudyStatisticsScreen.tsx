@@ -151,7 +151,7 @@ function StatisticsTable({ words, formatter, loading, compact, onPage }: {
       <h2 id="statistics-words-title">Карточки</h2>
       {compact ? (
         <div className="statistics-word-list">
-          {words.data.map((word) => <WordStatistics key={word.id} word={word} formatter={formatter} compact />)}
+          {words.data.map((word) => <WordStatistics key={word.translation_id ?? word.id} word={word} formatter={formatter} compact />)}
         </div>
       ) : (
         <div className="catalog-table-scroll statistics-word-scroll" tabIndex={0} role="region" aria-label="Статистика по карточкам">
@@ -163,7 +163,7 @@ function StatisticsTable({ words, formatter, loading, compact, onPage }: {
               <th scope="col">Ответы за период</th><th scope="col">Точность</th><th scope="col">Последнее повторение</th>
             </tr></thead>
             <tbody>
-              {words.data.map((word) => <WordStatistics key={word.id} word={word} formatter={formatter} />)}
+              {words.data.map((word) => <WordStatistics key={word.translation_id ?? word.id} word={word} formatter={formatter} />)}
             </tbody>
           </table>
         </div>
@@ -190,8 +190,8 @@ function DifficultWords({ difficult, formatter }: { difficult: StudyStatisticsRe
             {difficult[key].length === 0 ? <p>За период нет данных</p> : (
               <ol>
                 {difficult[key].map((word) => (
-                  <li key={word.id}>
-                    <span><strong lang="en">{word.english}</strong><small> #{word.id}</small></span>
+                  <li key={word.translation_id ?? word.id}>
+                    <span><strong lang="en">{word.english}</strong> · {word.russian}<small> #{word.id}</small></span>
                     <span>{key === 'errors' ? number.format(word.incorrect_count) : key === 'accuracy' ? accuracy(word)
                       : key === 'reveals' ? number.format(word.revealed_count) : <DateValue date={word.last_review_error_at} formatter={formatter} />}</span>
                   </li>

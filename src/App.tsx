@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { ApiError, addRandomWords, currentUser, login, logout, preparePacket, sendCompletion } from './api'
 import type { User, WordSelection } from './api'
 import {
-  AttemptChanged, cacheApplication, cacheRecordings, cardsWithAvailableAudio, readAttempt, readIdentity, registerStudyWorker,
+  AttemptChanged, cacheApplication, cacheIllustrations, cacheRecordings, cardsWithAvailableAudio, readAttempt, readIdentity, registerStudyWorker,
   removeAttempt, saveAttempt, writeIdentity,
 } from './offline'
 import { changeWordStatus, chooseAnswer, defaultStudySettings, finish, hasAcceptedAnswer, moveSpellingTile, reveal, start, stepAfterCorrect, summarize } from './study'
@@ -387,6 +387,9 @@ export default function App() {
         return
       }
 
+      await cacheIllustrations(cards, (done, total) => {
+        if (total) setPreparation({ message: 'Загружаем иллюстрации ' + done + ' из ' + total + '…' })
+      })
       await persist(draft, start({ ...draft, packet: { ...draft.packet, cards } }))
       plan.current = null
       setPreparation(null)
@@ -505,6 +508,7 @@ export default function App() {
             <StudySetup
               key={user.id}
               userId={user.id}
+              canAddTranslation={Boolean(user.can_sync_english_galaxy)}
               online={online}
               catalogRevision={catalogRevision}
               studySettings={user.study_settings ?? defaultStudySettings}

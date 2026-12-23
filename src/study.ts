@@ -7,9 +7,10 @@ export interface StudySettings {
   methods: StudyMethod[]
   accent: Accent
   tasks_per_word: TasksPerWord
+  show_illustrations: boolean
 }
 
-export const defaultStudySettings: StudySettings = { methods: ['ru_card', 'en_card'], accent: 'en-GB', tasks_per_word: 'all' }
+export const defaultStudySettings: StudySettings = { methods: ['ru_card', 'en_card'], accent: 'en-GB', tasks_per_word: 'all', show_illustrations: true }
 
 type Mode = 'mixed' | 'ru' | 'en' | 'methods'
 export type Direction = 'en_ru' | 'ru_en'
@@ -30,10 +31,12 @@ export interface Word {
   ipa: string | null
   level: string | null
   audio: Record<string, Recording> | null
+  image_url?: string
 }
 
 export interface Card {
   id: number
+  translation_id?: number
   kind: 'learning' | 'review'
   method?: StudyMethod
   direction: Direction
@@ -85,6 +88,7 @@ export interface Attempt {
   index: number
   history: Presentation[]
   skippedWordIds: number[]
+  skippedTranslationIds?: number[]
   spellingSlots?: (number | null)[]
   accent?: string
   completion?: { body: string; summary?: StudySummary | null }
@@ -116,15 +120,20 @@ export function finish(attempt: Attempt, reason: Reason): Attempt {
 }
 
 function advance(attempt: Attempt, at: string): Attempt {
-  const skipped = new Set(attempt.skippedWordIds)
   const { cards } = attempt.packet
 
   for (let index = attempt.index + 1; index < cards.length; index++) {
     const card = cards[index]
-    if (!skipped.has(card.word.id)) return showCard(attempt, index, at)
+    if (!isSkipped(attempt, card)) return showCard(attempt, index, at)
   }
 
   return finish(attempt, 'completed')
+}
+
+function isSkipped(attempt: Attempt, card: Card): boolean {
+  return card.translation_id === undefined
+    ? attempt.skippedWordIds.includes(card.word.id)
+    : (attempt.skippedTranslationIds ?? []).includes(card.translation_id)
 }
 
 function editPresentation(attempt: Attempt, change: Partial<Presentation>): Attempt {
@@ -235,14 +244,16 @@ export function changeWordStatus(attempt: Attempt, type: WordAction): Attempt {
 
   const at = new Date().toISOString()
   const next = editPresentation(attempt, { action: { type, at } })
-  if (type === 'learned') next.skippedWordIds = [...attempt.skippedWordIds, card.word.id]
+  if (type === 'learned') {
+    if (card.translation_id === undefined) next.skippedWordIds = [...attempt.skippedWordIds, card.word.id]
+    else next.skippedTranslationIds = [...(attempt.skippedTranslationIds ?? []), card.translation_id]
+  }
   return advance(next, at)
 }
 
 export function cardTotal(attempt: Attempt): number {
-  const skipped = new Set(attempt.skippedWordIds)
   const remaining = attempt.packet.cards.slice(attempt.index + 1)
-  return attempt.history.length + remaining.filter((card) => !skipped.has(card.word.id)).length
+  return attempt.history.length + remaining.filter((card) => !isSkipped(attempt, card)).length
 }
 
 export function summarize(attempt: Attempt): Counts {
